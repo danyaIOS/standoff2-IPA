@@ -43,6 +43,8 @@ struct CheatConfig {
     float missChance    = 0.0f;     // 0..1 chance to deliberately miss a target
 
     bool  antiBan       = true;
+
+    float buttonSize    = 48.0f;  // size of the floating DI button, points
 };
 
 extern CheatConfig gCfg;

@@ -2,16 +2,29 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-static const CGFloat kPanelWidth = 252.0f;
-static const CGFloat kPad        = 14.0f;
-static const CGFloat kRowH       = 34.0f;
+// ---------------------------------------------------------------------------
+// danyaIOS menu: a dark panel with a violet accent, section captions and a
+// resizable monogram button. Only the button and the panel take touches;
+// everything else goes to the game.
+// ---------------------------------------------------------------------------
+
+static const CGFloat kPanelW = 258.0f;
+static const CGFloat kPadX   = 16.0f;
+static const CGFloat kRowH   = 36.0f;
+
+static UIColor* fmAccent(void)  { return [UIColor colorWithRed:0.49f green:0.36f blue:1.00f alpha:1.0f]; }
+static UIColor* fmPanelBg(void) { return [UIColor colorWithRed:0.045f green:0.050f blue:0.065f alpha:0.96f]; }
+static UIColor* fmText(void)    { return [UIColor colorWithWhite:0.94f alpha:1.0f]; }
+static UIColor* fmDim(void)     { return [UIColor colorWithWhite:0.52f alpha:1.0f]; }
+static UIColor* fmLine(void)    { return [UIColor colorWithWhite:1.0f alpha:0.07f]; }
 
 @interface FMMenuView : UIView
 @property (nonatomic, strong) UIButton* button;
-@property (nonatomic, strong) UIVisualEffectView* panel;
+@property (nonatomic, strong) UIView* panel;
 @property (nonatomic, strong) UILabel* distValue;
 @property (nonatomic, strong) UILabel* fovValue;
 @property (nonatomic, strong) UILabel* smoothValue;
+@property (nonatomic, strong) UILabel* sizeValue;
 @property (nonatomic, strong) UILabel* statusLabel;
 @end
 
@@ -38,8 +51,6 @@ static const CGFloat kRowH       = 34.0f;
     return self;
 }
 
-// Only the button and the panel are touchable; everything else is passed
-// through to the game.
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     for (UIView* v in self.subviews) {
         if (v.hidden) continue;
@@ -50,54 +61,78 @@ static const CGFloat kRowH       = 34.0f;
     return nil;
 }
 
-#pragma mark - Build
+#pragma mark - Button
 
 - (void)buildButton {
     UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.frame = CGRectMake(0, 0, 46, 46);
-    b.backgroundColor = [UIColor colorWithWhite:0.07f alpha:0.88f];
-    b.layer.cornerRadius = 23.0f;
-    b.layer.cornerCurve = kCACornerCurveContinuous;
-    b.layer.borderWidth = 1.0f;
-    b.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.16f].CGColor;
+    b.backgroundColor = [UIColor colorWithRed:0.06f green:0.065f blue:0.085f alpha:0.94f];
+    b.layer.borderWidth = 1.2f;
+    b.layer.borderColor = [fmAccent() colorWithAlphaComponent:0.75f].CGColor;
+    b.layer.shadowColor = [UIColor blackColor].CGColor;
+    b.layer.shadowOpacity = 0.5f;
+    b.layer.shadowRadius = 8.0f;
+    b.layer.shadowOffset = CGSizeMake(0.0f, 3.0f);
 
-    UIImageSymbolConfiguration* sym =
-        [UIImageSymbolConfiguration configurationWithPointSize:18.0f
-                                                        weight:UIImageSymbolWeightMedium];
-    UIImage* img = [UIImage systemImageNamed:@"eye.fill" withConfiguration:sym];
-    [b setImage:img forState:UIControlStateNormal];
-    b.tintColor = [UIColor colorWithWhite:0.94f alpha:1.0f];
+    [b setTitle:@"DI" forState:UIControlStateNormal];
+    [b setTitleColor:fmText() forState:UIControlStateNormal];
+    [b setTitleColor:[fmAccent() colorWithAlphaComponent:0.85f] forState:UIControlStateHighlighted];
 
     [b addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
-
     UIPanGestureRecognizer* pan =
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [b addGestureRecognizer:pan];
 
     [self addSubview:b];
     self.button = b;
+    [self applyButtonSize];
 }
 
-- (UILabel*)label:(NSString*)text y:(CGFloat)y x:(CGFloat)x w:(CGFloat)w {
-    UILabel* l = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, kRowH)];
+- (void)applyButtonSize {
+    const CGFloat s = MAX(32.0f, MIN(96.0f, gCfg.buttonSize));
+    self.button.bounds = CGRectMake(0.0f, 0.0f, s, s);
+    self.button.layer.cornerRadius = s * 0.30f;
+    self.button.layer.cornerCurve = kCACornerCurveContinuous;
+    self.button.titleLabel.font = [UIFont systemFontOfSize:s * 0.36f weight:UIFontWeightHeavy];
+}
+
+#pragma mark - Panel
+
+- (UILabel*)rowLabel:(NSString*)text y:(CGFloat)y {
+    UILabel* l = [[UILabel alloc] initWithFrame:CGRectMake(kPadX, y, 140.0f, kRowH)];
     l.text = text;
     l.font = [UIFont systemFontOfSize:13.0f weight:UIFontWeightMedium];
-    l.textColor = [UIColor colorWithWhite:0.95f alpha:1.0f];
+    l.textColor = fmText();
     l.backgroundColor = [UIColor clearColor];
     return l;
 }
 
+- (void)addSection:(NSString*)title y:(CGFloat*)yp {
+    CGFloat y = *yp;
+    UILabel* l = [[UILabel alloc] initWithFrame:CGRectMake(kPadX, y, kPanelW - kPadX * 2, 14.0f)];
+    l.text = title;
+    l.font = [UIFont systemFontOfSize:9.5f weight:UIFontWeightHeavy];
+    l.textColor = fmDim();
+    l.backgroundColor = [UIColor clearColor];
+    [self.panel addSubview:l];
+    *yp = y + 18.0f;
+}
+
+- (void)addSeparator:(CGFloat)y {
+    UIView* line = [[UIView alloc] initWithFrame:CGRectMake(kPadX, y, kPanelW - kPadX * 2, 1.0f / [UIScreen mainScreen].scale)];
+    line.backgroundColor = fmLine();
+    [self.panel addSubview:line];
+}
+
 - (void)addSwitch:(NSString*)title y:(CGFloat)y on:(BOOL)on sel:(SEL)sel {
-    UIView* content = self.panel.contentView;
-    [content addSubview:[self label:title y:y x:kPad w:150.0f]];
+    [self.panel addSubview:[self rowLabel:title y:y]];
 
     UISwitch* s = [[UISwitch alloc] initWithFrame:CGRectZero];
-    s.onTintColor = [UIColor colorWithRed:0.20f green:0.80f blue:0.62f alpha:1.0f];
-    s.transform = CGAffineTransformMakeScale(0.78f, 0.78f);
+    s.onTintColor = fmAccent();
+    s.transform = CGAffineTransformMakeScale(0.72f, 0.72f);
     s.on = on;
-    s.center = CGPointMake(kPanelWidth - kPad - 20.0f, y + kRowH * 0.5f);
+    s.center = CGPointMake(kPanelW - kPadX - 17.0f, y + kRowH * 0.5f);
     [s addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
-    [content addSubview:s];
+    [self.panel addSubview:s];
 }
 
 - (UILabel*)addSlider:(NSString*)title
@@ -106,102 +141,131 @@ static const CGFloat kRowH       = 34.0f;
                   max:(float)mx
                 value:(float)v
                   sel:(SEL)sel {
-    UIView* content = self.panel.contentView;
-    [content addSubview:[self label:title y:y x:kPad w:110.0f]];
+    [self.panel addSubview:[self rowLabel:title y:y]];
 
-    UISlider* sl = [[UISlider alloc] initWithFrame:CGRectMake(kPanelWidth - kPad - 118.0f,
-                                                              y + 4.0f, 78.0f, kRowH - 8.0f)];
+    UISlider* sl = [[UISlider alloc] initWithFrame:CGRectMake(kPanelW - kPadX - 124.0f,
+                                                              y + 4.0f, 82.0f, kRowH - 8.0f)];
     sl.minimumValue = mn;
     sl.maximumValue = mx;
     sl.value = v;
-    sl.minimumTrackTintColor = [UIColor colorWithRed:0.20f green:0.80f blue:0.62f alpha:1.0f];
-    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.18f];
+    sl.minimumTrackTintColor = fmAccent();
+    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.14f];
     [sl addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
-    [content addSubview:sl];
+    [self.panel addSubview:sl];
 
-    UILabel* val = [[UILabel alloc] initWithFrame:CGRectMake(kPanelWidth - kPad - 36.0f, y, 36.0f, kRowH)];
+    UILabel* val = [[UILabel alloc] initWithFrame:CGRectMake(kPanelW - kPadX - 38.0f, y, 38.0f, kRowH)];
     val.textAlignment = NSTextAlignmentRight;
-    val.font = [UIFont monospacedDigitSystemFontOfSize:11.0f weight:UIFontWeightSemibold];
-    val.textColor = [UIColor colorWithWhite:0.90f alpha:1.0f];
+    val.font = [UIFont monospacedDigitSystemFontOfSize:11.5f weight:UIFontWeightBold];
+    val.textColor = fmAccent();
     val.text = [NSString stringWithFormat:@"%.0f", v];
-    [content addSubview:val];
+    [self.panel addSubview:val];
     return val;
 }
 
 - (void)buildPanel {
-    UIVisualEffectView* p =
-        [[UIVisualEffectView alloc] initWithEffect:
-            [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
-    p.layer.cornerRadius = 16.0f;
+    UIView* p = [[UIView alloc] initWithFrame:CGRectMake(0.0f, 0.0f, kPanelW, 100.0f)];
+    p.backgroundColor = fmPanelBg();
+    p.layer.cornerRadius = 20.0f;
     p.layer.cornerCurve = kCACornerCurveContinuous;
-    p.layer.borderWidth = 0.5f;
-    p.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.14f].CGColor;
-    p.clipsToBounds = YES;
+    p.layer.borderWidth = 0.8f;
+    p.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.10f].CGColor;
+    p.layer.shadowColor = [UIColor blackColor].CGColor;
+    p.layer.shadowOpacity = 0.55f;
+    p.layer.shadowRadius = 18.0f;
+    p.layer.shadowOffset = CGSizeMake(0.0f, 8.0f);
     p.hidden = YES;
     [self addSubview:p];
     self.panel = p;
 
-    UIView* content = p.contentView;
-    CGFloat y = 12.0f;
+    CGFloat y = 14.0f;
 
-    UILabel* title = [[UILabel alloc] initWithFrame:CGRectMake(kPad, y, kPanelWidth - kPad * 2, 16.0f)];
-    title.text = @"SILENT EYE";
-    title.font = [UIFont systemFontOfSize:12.0f weight:UIFontWeightHeavy];
-    title.textColor = [UIColor colorWithWhite:0.98f alpha:1.0f];
-    [content addSubview:title];
-    y += 17.0f;
+    // Header: accent dot + brand name, small monogram badge on the right.
+    UIView* dot = [[UIView alloc] initWithFrame:CGRectMake(kPadX, y + 5.0f, 7.0f, 7.0f)];
+    dot.backgroundColor = fmAccent();
+    dot.layer.cornerRadius = 3.5f;
+    [p addSubview:dot];
 
-    UILabel* sub = [[UILabel alloc] initWithFrame:CGRectMake(kPad, y, kPanelWidth - kPad * 2, 13.0f)];
-    sub.text = @"pubg mobile";
-    sub.font = [UIFont systemFontOfSize:10.0f weight:UIFontWeightMedium];
-    sub.textColor = [UIColor colorWithWhite:0.68f alpha:1.0f];
-    [content addSubview:sub];
-    y += 24.0f;
+    UILabel* brand = [[UILabel alloc] initWithFrame:CGRectMake(kPadX + 13.0f, y, 170.0f, 18.0f)];
+    brand.text = @"danyaIOS";
+    brand.font = [UIFont systemFontOfSize:15.0f weight:UIFontWeightHeavy];
+    brand.textColor = fmText();
+    [p addSubview:brand];
 
-    [self addSwitch:@"ESP" y:y on:gCfg.esp sel:@selector(onESP:)];                     y += kRowH;
+    UILabel* badge = [[UILabel alloc] initWithFrame:CGRectMake(kPanelW - kPadX - 44.0f, y + 1.0f, 44.0f, 16.0f)];
+    badge.text = @"PUBGM";
+    badge.textAlignment = NSTextAlignmentRight;
+    badge.font = [UIFont systemFontOfSize:9.0f weight:UIFontWeightBold];
+    badge.textColor = fmDim();
+    [p addSubview:badge];
+    y += 26.0f;
+
+    [self addSeparator:y];
+    y += 6.0f;
+
+    // --- ESP -------------------------------------------------------------
+    [self addSection:@"ESP" y:&y];
+    [self addSwitch:@"Enabled" y:y on:gCfg.esp sel:@selector(onESP:)];                y += kRowH;
     self.distValue = [self addSlider:@"Distance" y:y min:50 max:275 value:gCfg.espDistance
-                                 sel:@selector(onDistance:)];                          y += kRowH;
-    [self addSwitch:@"Box" y:y on:gCfg.espBox sel:@selector(onBox:)];                   y += kRowH;
-    [self addSwitch:@"Health" y:y on:gCfg.espHealth sel:@selector(onHealth:)];          y += kRowH;
-    [self addSwitch:@"Line" y:y on:gCfg.espSnapline sel:@selector(onLine:)];            y += kRowH;
+                                 sel:@selector(onDistance:)];                         y += kRowH;
+    [self addSwitch:@"Box" y:y on:gCfg.espBox sel:@selector(onBox:)];                  y += kRowH;
+    [self addSwitch:@"Health" y:y on:gCfg.espHealth sel:@selector(onHealth:)];         y += kRowH;
+    [self addSwitch:@"Line" y:y on:gCfg.espSnapline sel:@selector(onLine:)];           y += kRowH;
 
-    [self addSwitch:@"Aim Bot" y:y on:gCfg.aimbot sel:@selector(onAimbot:)];            y += kRowH;
-    [self addSwitch:@"Silent Aim" y:y on:gCfg.silentAim sel:@selector(onSilent:)];      y += kRowH;
-    [self addSwitch:@"Head" y:y on:gCfg.aimHead sel:@selector(onHead:)];                y += kRowH;
+    [self addSeparator:y];
+    y += 6.0f;
+
+    // --- AIM -------------------------------------------------------------
+    [self addSection:@"AIM" y:&y];
+    [self addSwitch:@"Aim Bot" y:y on:gCfg.aimbot sel:@selector(onAimbot:)];           y += kRowH;
+    [self addSwitch:@"Silent Aim" y:y on:gCfg.silentAim sel:@selector(onSilent:)];     y += kRowH;
+    [self addSwitch:@"Head" y:y on:gCfg.aimHead sel:@selector(onHead:)];               y += kRowH;
     self.fovValue = [self addSlider:@"FOV" y:y min:30 max:300 value:gCfg.aimFov
                                 sel:@selector(onFov:)];                                y += kRowH;
     self.smoothValue = [self addSlider:@"Smooth" y:y min:1 max:16 value:gCfg.aimSmooth
                                    sel:@selector(onSmooth:)];                          y += kRowH;
-    [self addSwitch:@"Fire only" y:y on:gCfg.aimOnFire sel:@selector(onFireOnly:)];     y += kRowH;
-    [self addSwitch:@"Humanize" y:y on:gCfg.humanize sel:@selector(onHumanize:)];       y += kRowH;
+    [self addSwitch:@"Fire only" y:y on:gCfg.aimOnFire sel:@selector(onFireOnly:)];    y += kRowH;
+    [self addSwitch:@"Humanize" y:y on:gCfg.humanize sel:@selector(onHumanize:)];      y += kRowH;
 
-    [self addSwitch:@"Anti-Ban" y:y on:gCfg.antiBan sel:@selector(onAntiBan:)];         y += kRowH;
+    [self addSeparator:y];
+    y += 6.0f;
 
-    // Status row: how many entities are visible and how the offsets were found.
-    UILabel* status = [[UILabel alloc] initWithFrame:CGRectMake(kPad, y + 2.0f,
-                                                                kPanelWidth - kPad * 2, 14.0f)];
+    // --- SYSTEM ----------------------------------------------------------
+    [self addSection:@"SYSTEM" y:&y];
+    [self addSwitch:@"Anti-Ban" y:y on:gCfg.antiBan sel:@selector(onAntiBan:)];        y += kRowH;
+    self.sizeValue = [self addSlider:@"Button size" y:y min:32 max:96 value:gCfg.buttonSize
+                                 sel:@selector(onSize:)];                              y += kRowH;
+
+    UIButton* dumpBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    dumpBtn.frame = CGRectMake(kPadX, y + 2.0f, kPanelW - kPadX * 2, 32.0f);
+    dumpBtn.backgroundColor = [fmAccent() colorWithAlphaComponent:0.14f];
+    dumpBtn.layer.cornerRadius = 10.0f;
+    dumpBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    dumpBtn.layer.borderWidth = 0.8f;
+    dumpBtn.layer.borderColor = [fmAccent() colorWithAlphaComponent:0.45f].CGColor;
+    dumpBtn.titleLabel.font = [UIFont systemFontOfSize:12.0f weight:UIFontWeightBold];
+    [dumpBtn setTitle:@"Copy class dump" forState:UIControlStateNormal];
+    [dumpBtn setTitleColor:fmText() forState:UIControlStateNormal];
+    [dumpBtn addTarget:self action:@selector(onDump) forControlEvents:UIControlEventTouchUpInside];
+    [p addSubview:dumpBtn];
+    y += 40.0f;
+
+    // Status footer: dot + entity count + resolver mode.
+    UIView* sdot = [[UIView alloc] initWithFrame:CGRectMake(kPadX, y + 5.0f, 6.0f, 6.0f)];
+    sdot.backgroundColor = fmDim();
+    sdot.layer.cornerRadius = 3.0f;
+    [p addSubview:sdot];
+
+    UILabel* status = [[UILabel alloc] initWithFrame:CGRectMake(kPadX + 12.0f, y + 1.0f,
+                                                                kPanelW - kPadX * 2 - 12.0f, 14.0f)];
     status.text = @"entities: 0 · none";
-    status.font = [UIFont monospacedDigitSystemFontOfSize:10.0f weight:UIFontWeightMedium];
-    status.textColor = [UIColor colorWithWhite:0.62f alpha:1.0f];
-    [content addSubview:status];
+    status.font = [UIFont monospacedDigitSystemFontOfSize:10.0f weight:UIFontWeightSemibold];
+    status.textColor = fmDim();
+    [p addSubview:status];
     self.statusLabel = status;
     y += 20.0f;
 
-    // Metadata dump: copies candidate classes and their fields to the clipboard.
-    UIButton* dumpBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    dumpBtn.frame = CGRectMake(kPad, y, kPanelWidth - kPad * 2, 30.0f);
-    dumpBtn.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.09f];
-    dumpBtn.layer.cornerRadius = 8.0f;
-    dumpBtn.layer.cornerCurve = kCACornerCurveContinuous;
-    dumpBtn.titleLabel.font = [UIFont systemFontOfSize:12.0f weight:UIFontWeightSemibold];
-    [dumpBtn setTitle:@"Copy class dump" forState:UIControlStateNormal];
-    [dumpBtn setTitleColor:[UIColor colorWithWhite:0.95f alpha:1.0f] forState:UIControlStateNormal];
-    [dumpBtn addTarget:self action:@selector(onDump) forControlEvents:UIControlEventTouchUpInside];
-    [content addSubview:dumpBtn];
-    y += 36.0f;
-
-    _panelH = y + 10.0f;
-    p.frame = CGRectMake(0.0f, 0.0f, kPanelWidth, _panelH);
+    _panelH = y + 4.0f;
+    p.frame = CGRectMake(0.0f, 0.0f, kPanelW, _panelH);
 }
 
 - (void)refreshStatus {
@@ -236,9 +300,9 @@ static const CGFloat kRowH       = 34.0f;
 - (void)placePanel {
     const CGFloat sw = self.bounds.size.width;
     const CGFloat sh = self.bounds.size.height;
-    CGFloat x = CGRectGetMidX(self.button.frame) - kPanelWidth - 28.0f;
+    CGFloat x = CGRectGetMidX(self.button.frame) - kPanelW - 26.0f;
     if (x < 8.0f) x = 8.0f;
-    if (x + kPanelWidth > sw - 8.0f) x = sw - 8.0f - kPanelWidth;
+    if (x + kPanelW > sw - 8.0f) x = sw - 8.0f - kPanelW;
     if (x < 8.0f) x = 8.0f;
 
     CGFloat y = CGRectGetMidY(self.button.frame) - _panelH * 0.5f;
@@ -248,7 +312,7 @@ static const CGFloat kRowH       = 34.0f;
     if (y < top) y = top;
     if (y > bottom) y = bottom;
 
-    self.panel.frame = CGRectMake(x, y, kPanelWidth, _panelH);
+    self.panel.frame = CGRectMake(x, y, kPanelW, _panelH);
 }
 
 - (void)layoutSubviews {
@@ -259,8 +323,9 @@ static const CGFloat kRowH       = 34.0f;
     if (c.x < 10.0f || c.y < 10.0f) {
         c = CGPointMake(s.width - 44.0f, s.height * 0.40f);
     }
-    c.x = MAX(31.0f, MIN(s.width - 31.0f, c.x));
-    c.y = MAX(31.0f, MIN(s.height - 31.0f, c.y));
+    const CGFloat half = MAX(31.0f, gCfg.buttonSize * 0.5f + 4.0f);
+    c.x = MAX(half, MIN(s.width - half, c.x));
+    c.y = MAX(half, MIN(s.height - half, c.y));
     self.button.center = c;
     if (!self.panel.hidden) [self placePanel];
 }
@@ -273,12 +338,14 @@ static const CGFloat kRowH       = 34.0f;
         [self placePanel];
         self.panel.hidden = NO;
         self.panel.alpha = 0.0f;
+        self.panel.transform = CGAffineTransformMakeScale(0.96f, 0.96f);
     }
-    [UIView animateWithDuration:0.16
+    [UIView animateWithDuration:0.18
                           delay:0.0
                         options:UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
                          self.panel.alpha = show ? 1.0f : 0.0f;
+                         self.panel.transform = CGAffineTransformIdentity;
                      }
                      completion:^(BOOL finished) {
                          if (!show) self.panel.hidden = YES;
@@ -291,9 +358,10 @@ static const CGFloat kRowH       = 34.0f;
         CGPoint t = [g translationInView:self];
         [g setTranslation:CGPointZero inView:self];
         CGPoint c = CGPointMake(v.center.x + t.x, v.center.y + t.y);
-        c.x = MAX(27.0f, MIN(self.bounds.size.width - 27.0f, c.x));
-        c.y = MAX(27.0f + self.safeAreaInsets.top,
-                  MIN(self.bounds.size.height - 27.0f - self.safeAreaInsets.bottom, c.y));
+        const CGFloat half = gCfg.buttonSize * 0.5f;
+        c.x = MAX(half, MIN(self.bounds.size.width - half, c.x));
+        c.y = MAX(half + self.safeAreaInsets.top,
+                  MIN(self.bounds.size.height - half - self.safeAreaInsets.bottom, c.y));
         v.center = c;
         if (!self.panel.hidden) [self placePanel];
     }
@@ -323,6 +391,18 @@ static const CGFloat kRowH       = 34.0f;
 - (void)onSmooth:(UISlider*)s {
     gCfg.aimSmooth = roundf(s.value);
     self.smoothValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
+}
+
+- (void)onSize:(UISlider*)s {
+    gCfg.buttonSize = roundf(s.value);
+    self.sizeValue.text = [NSString stringWithFormat:@"%.0f", gCfg.buttonSize];
+    [self applyButtonSize];
+    const CGFloat half = MAX(31.0f, gCfg.buttonSize * 0.5f + 4.0f);
+    CGPoint c = self.button.center;
+    c.x = MAX(half, MIN(self.bounds.size.width - half, c.x));
+    c.y = MAX(half, MIN(self.bounds.size.height - half, c.y));
+    self.button.center = c;
+    if (!self.panel.hidden) [self placePanel];
 }
 
 @end
