@@ -185,7 +185,7 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
 - (NSDictionary*)fm_attributesOfItemAtPath:(NSString*)path error:(NSError**)error {
     if (hiddenPath(path)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code=NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
         }
         return nil;
     }
@@ -195,7 +195,7 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
 - (NSArray*)fm_contentsOfDirectoryAtPath:(NSString*)path error:(NSError**)error {
     if (hiddenPath(path)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code=NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
         }
         return nil;
     }
@@ -213,7 +213,7 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
 - (BOOL)fm_checkResourceIsReachableAndReturnError:(NSError**)error {
     if (hiddenPath(self.path)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code=NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
         }
         return NO;
     }
