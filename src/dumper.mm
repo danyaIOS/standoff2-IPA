@@ -101,6 +101,8 @@ std::string fieldLine(void* field) {
 
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <mach/mach_vm.h>
+#include <mach/vm_region.h>
 
 namespace {
 
@@ -261,16 +263,148 @@ std::string unityDiagnostics() {
     out += unityImageList();
     const uint32_t n = _dyld_image_count();
     int checked = 0;
-    for (uint32_t i = 0; i < n && checked < 4; i++) {
+    for (uint32_t i = 0; i < n && checked < 2; i++) {
         const char* nm = _dyld_get_image_name(i);
         if (!nm) continue;
-        if (i != 0 && !nameInteresting(nm)) continue;
+        if (i != 0) continue; // only the main ShadowTrackerExtra image
         out += "=== symbols in [" + std::to_string(i) + "] ";
         out += nm;
         out += " ===\n";
         out += unitySymbols(i, 40);
         checked++;
     }
+    return out;
+}
+
+// --- memory probe: no il2cpp API exported, so look for the metadata directly
+
+struct ScanRegion {
+    uintptr_t addr = 0;
+    size_t size = 0;
+    vm_prot_t prot = 0;
+};
+
+std::vector<ScanRegion> listRegions() {
+    std::vector<ScanRegion> out;
+    mach_vm_address_t addr = 0;
+    for (int guard = 0; guard < 40000; guard++) {
+        vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        kern_return_t kr = mach_vm_region(mach_task_self(), &addr, &size,
+                                          VM_REGION_BASIC_INFO_64,
+                                          (vm_region_info_t)&info, &count, &object);
+        if (kr != KERN_SUCCESS) break;
+        ScanRegion r;
+        r.addr = (uintptr_t)addr;
+        r.size = (size_t)size;
+        r.prot = info.protection;
+        out.push_back(r);
+        if (size == 0) break;
+        addr += size;
+    }
+    return out;
+}
+
+struct NameHit {
+    uintptr_t addr = 0;
+    int nameIdx = 0;
+};
+
+std::string probeText() {
+    std::string out;
+    out += "\n=== probe ===\n";
+    const std::vector<ScanRegion> regs = listRegions();
+    out += "regions: " + std::to_string(regs.size()) + "\n";
+
+    static const char* kNames[] = { "GameFacade", "UAEPlayer", "Player", "health" };
+    const int kNameCount = 4;
+
+    std::vector<NameHit> hits;
+    size_t scanned = 0;
+
+    for (const ScanRegion& r : regs) {
+        if (!(r.prot & VM_PROT_READ)) continue;
+        if (r.prot & VM_PROT_EXECUTE) continue;
+        if (r.size < 16 || r.size > (size_t)400 * 1024 * 1024) continue;
+        if (scanned > (size_t)1200 * 1024 * 1024) break;
+        scanned += r.size;
+
+        for (int ni = 0; ni < kNameCount; ni++) {
+            const char* name = kNames[ni];
+            const size_t m = strlen(name) + 1; // exact string incl. terminator
+            if (r.size < m) continue;
+            const uint8_t* p = (const uint8_t*)r.addr;
+            const uint8_t* end = p + r.size - m;
+            const uint8_t* q = p;
+            while (q <= end && hits.size() < 80) {
+                const void* f = memchr(q, (unsigned char)name[0], (size_t)(end - q) + 1);
+                if (!f) break;
+                q = (const uint8_t*)f;
+                if (memcmp(q, name, m) == 0) {
+                    NameHit h;
+                    h.addr = (uintptr_t)q;
+                    h.nameIdx = ni;
+                    hits.push_back(h);
+                    q += m;
+                } else {
+                    q++;
+                }
+            }
+        }
+    }
+
+    out += "scanned bytes: " + std::to_string(scanned) + "\n";
+    out += "string hits: " + std::to_string(hits.size()) + "\n";
+    for (const NameHit& h : hits) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "  str %s @ 0x%llx\n",
+                 kNames[h.nameIdx], (unsigned long long)h.addr);
+        out += buf;
+    }
+
+    out += "class candidates:\n";
+    int found = 0;
+    size_t scanned2 = 0;
+    for (const ScanRegion& r : regs) {
+        if (!(r.prot & VM_PROT_READ) || !(r.prot & VM_PROT_WRITE)) continue;
+        if (r.size < 32 || r.size > (size_t)800 * 1024 * 1024) continue;
+        if (scanned2 > (size_t)1200 * 1024 * 1024) break;
+        scanned2 += r.size;
+
+        const uintptr_t* p = (const uintptr_t*)r.addr;
+        const size_t n = r.size / sizeof(uintptr_t);
+        for (size_t i = 2; i < n && found < 24; i++) {
+            const uintptr_t v = p[i];
+            for (const NameHit& h : hits) {
+                if (v != h.addr) continue;
+
+                const uintptr_t at = r.addr + i * sizeof(uintptr_t);
+                char buf[256];
+                snprintf(buf, sizeof(buf), "  %s <- ptr @ 0x%llx, base(-0x10) 0x%llx\n",
+                         kNames[h.nameIdx], (unsigned long long)at, (unsigned long long)(at - 0x10));
+                out += buf;
+
+                // raw dump of the candidate object head
+                const uint8_t* d = (const uint8_t*)(at - 0x10);
+                for (int row = 0; row < 0x80; row += 16) {
+                    char line[96];
+                    int pos = snprintf(line, sizeof(line), "    %04x:", row);
+                    for (int c = 0; c < 16; c++) {
+                        pos += snprintf(line + pos, sizeof(line) - (size_t)pos,
+                                        " %02x", d[row + c]);
+                    }
+                    out += line;
+                    out += "\n";
+                }
+                found++;
+                break;
+            }
+        }
+    }
+    out += "candidates: " + std::to_string(found) +
+           ", scanned2: " + std::to_string(scanned2) + "\n";
     return out;
 }
 
@@ -290,6 +424,7 @@ std::string collect() {
         out += ", handles=";
         out += std::to_string(il2::imageHandles().size());
         out += ")\n";
+        out += probeText();
         return out;
     }
     if (!api.image_get_class_count || !api.image_get_class || !api.class_get_fields) {
