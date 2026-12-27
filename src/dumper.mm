@@ -106,6 +106,12 @@ namespace {
 
 // --- diagnostics: which Unity images exist and what they export ------------
 
+bool nameInteresting(const char* nm) {
+    if (!nm) return false;
+    return strstr(nm, "Shadow") || strstr(nm, "Tracker") || strstr(nm, "Unity") ||
+           strstr(nm, "il2cpp") || strstr(nm, "SilentEye");
+}
+
 std::string unityImageList() {
     std::string out;
     const uint32_t n = _dyld_image_count();
@@ -113,8 +119,7 @@ std::string unityImageList() {
     for (uint32_t i = 0; i < n; i++) {
         const char* nm = _dyld_get_image_name(i);
         if (!nm) continue;
-        if (!strstr(nm, "Unity") && !strstr(nm, "PUBG") &&
-            !strstr(nm, "il2cpp") && !strstr(nm, "SilentEye")) continue;
+        if (i != 0 && !nameInteresting(nm)) continue;
         out += "  [" + std::to_string(i) + "] " + nm + "\n";
     }
     return out;
@@ -256,11 +261,11 @@ std::string unityDiagnostics() {
     out += unityImageList();
     const uint32_t n = _dyld_image_count();
     int checked = 0;
-    for (uint32_t i = 0; i < n && checked < 3; i++) {
+    for (uint32_t i = 0; i < n && checked < 4; i++) {
         const char* nm = _dyld_get_image_name(i);
         if (!nm) continue;
-        if (!strstr(nm, "UnityFramework") && !strstr(nm, "PUBGM") && !strstr(nm, "Unity")) continue;
-        out += "=== symbols in ";
+        if (i != 0 && !nameInteresting(nm)) continue;
+        out += "=== symbols in [" + std::to_string(i) + "] ";
         out += nm;
         out += " ===\n";
         out += unitySymbols(i, 40);
