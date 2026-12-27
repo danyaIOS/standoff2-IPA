@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <mach-o/dyld.h>
 
 // ---------------------------------------------------------------------------
 // In-game metadata dumper: walks every il2cpp class, keeps the candidates
@@ -105,7 +106,11 @@ std::string collect() {
     out += "\n";
 
     if (!il2::load()) {
-        out += "il2cpp api: not available\n";
+        out += "il2cpp api: not available (images=";
+        out += std::to_string(_dyld_image_count());
+        out += ", handles=";
+        out += std::to_string(il2::imageHandles().size());
+        out += ")\n";
         return out;
     }
     if (!api.image_get_class_count || !api.image_get_class || !api.class_get_fields) {
