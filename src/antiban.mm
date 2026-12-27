@@ -9,10 +9,17 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
-#include <sys/proc.h>
-#include <sys/ptrace.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
+
+// The iOS SDK ships no <sys/ptrace.h>: declare what we hook.
+extern "C" int ptrace(int request, pid_t pid, caddr_t addr, int data);
+#ifndef PT_DENY_ATTACH
+#define PT_DENY_ATTACH 31
+#endif
+#ifndef P_TRACED
+#define P_TRACED 0x00080000
+#endif
 
 // ---------------------------------------------------------------------------
 // Stealth layer.
