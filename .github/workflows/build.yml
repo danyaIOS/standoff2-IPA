@@ -1,0 +1,37 @@
+name: Build SilentEye.dylib
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build dylib
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 -fobjc-arc -O2 -fvisibility=hidden \
+            -arch arm64 -arch arm64e \
+            -miphoneos-version-min=14.0 \
+            -isysroot "$SDK" \
+            -I src \
+            -dynamiclib \
+            -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
+            -install_name @executable_path/Frameworks/SilentEye.dylib \
+            src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/signatures.mm \
+            -o SilentEye.dylib
+          codesign -s - --force SilentEye.dylib
+          file SilentEye.dylib
+          ls -la SilentEye.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilentEye-dylib
+          path: SilentEye.dylib
