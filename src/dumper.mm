@@ -99,11 +99,185 @@ std::string fieldLine(void* field) {
 
 } // namespace
 
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+
+namespace {
+
+// --- diagnostics: which Unity images exist and what they export ------------
+
+std::string unityImageList() {
+    std::string out;
+    const uint32_t n = _dyld_image_count();
+    out += "images: " + std::to_string(n) + "\n";
+    for (uint32_t i = 0; i < n; i++) {
+        const char* nm = _dyld_get_image_name(i);
+        if (!nm) continue;
+        if (!strstr(nm, "Unity") && !strstr(nm, "PUBG") &&
+            !strstr(nm, "il2cpp") && !strstr(nm, "SilentEye")) continue;
+        out += "  [" + std::to_string(i) + "] " + nm + "\n";
+    }
+    return out;
+}
+
+struct TrieWalker {
+    const uint8_t* base = nullptr;
+    size_t size = 0;
+    int maxNames = 0;
+    int shown = 0;
+    std::string out;
+
+    size_t uleb(size_t& p) const {
+        uint64_t result = 0;
+        int bit = 0;
+        while (p < size) {
+            uint8_t b = base[p++];
+            result |= (uint64_t)(b & 0x7Fu) << bit;
+            if ((b & 0x80u) == 0) break;
+            bit += 7;
+            if (bit > 63) break;
+        }
+        return (size_t)result;
+    }
+
+    void walk(size_t node, std::string& prefix) {
+        if (node >= size || shown >= maxNames || !base) return;
+        size_t p = node;
+        size_t term = uleb(p);
+        if (term != 0) {
+            if (strstr(prefix.c_str(), "il2cpp")) {
+                out += "    export: ";
+                out += prefix;
+                out += "\n";
+                shown++;
+            }
+            p += term;
+            if (p >= size) return;
+        }
+        if (p >= size) return;
+        uint8_t childCount = base[p++];
+        for (uint8_t c = 0; c < childCount && shown < maxNames; c++) {
+            if (p >= size) return;
+            std::string edge;
+            while (p < size && base[p] != 0) edge.push_back((char)base[p++]);
+            if (p >= size) return;
+            p++; // skip the terminator
+            size_t child = uleb(p);
+            std::string np = prefix + edge;
+            walk(child, np);
+        }
+    }
+};
+
+std::string unitySymbols(uint32_t index, int maxNames) {
+    std::string out;
+    const struct mach_header_64* hdr =
+        (const struct mach_header_64*)_dyld_get_image_header(index);
+    if (!hdr || hdr->magic != MH_MAGIC_64) return out;
+    const intptr_t slide = _dyld_get_image_vmaddr_slide(index);
+
+    const struct symtab_command* symtab = nullptr;
+    const struct segment_command_64* linkedit = nullptr;
+    const struct dyld_info_command* dyldInfo = nullptr;
+    const struct linkedit_data_command* expTrie = nullptr;
+
+    uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+    for (uint32_t c = 0; c < hdr->ncmds; c++) {
+        const struct load_command* lc = (const struct load_command*)cur;
+        if (!lc) break;
+        if (lc->cmd == LC_SYMTAB) {
+            symtab = (const struct symtab_command*)lc;
+        } else if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+            if (strncmp(seg->segname, "__LINKEDIT", 16) == 0) linkedit = seg;
+        } else if (lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY) {
+            dyldInfo = (const struct dyld_info_command*)lc;
+        } else if (lc->cmd == LC_DYLD_EXPORTS_TRIE) {
+            expTrie = (const struct linkedit_data_command*)lc;
+        }
+        cur += lc->cmdsize;
+    }
+    if (!linkedit) {
+        out += "  linkedit: none\n";
+        return out;
+    }
+
+    int count = 0;
+    if (symtab && symtab->nsyms) {
+        out += "  symtab: " + std::to_string(symtab->nsyms) + " symbols\n";
+        const uintptr_t symBase = (uintptr_t)linkedit->vmaddr + slide +
+                                  (symtab->symoff - linkedit->fileoff);
+        const uintptr_t strBase = (uintptr_t)linkedit->vmaddr + slide +
+                                  (symtab->stroff - linkedit->fileoff);
+        const struct nlist_64* syms = (const struct nlist_64*)symBase;
+        const char* strs = (const char*)strBase;
+        for (uint32_t s = 0; s < symtab->nsyms && count < maxNames; s++) {
+            if (symtab->strsize && syms[s].n_un.n_strx >= symtab->strsize) continue;
+            const char* sn = strs + syms[s].n_un.n_strx;
+            if (icontains(sn, "il2cpp")) {
+                out += "    sym: ";
+                out += sn;
+                out += "\n";
+                count++;
+            }
+        }
+    } else {
+        out += "  symtab: none\n";
+    }
+
+    const uint8_t* trie = nullptr;
+    size_t trieSize = 0;
+    uint32_t off = 0, sz = 0;
+    if (expTrie) { off = expTrie->dataoff; sz = expTrie->datasize; }
+    else if (dyldInfo) { off = dyldInfo->export_off; sz = dyldInfo->export_size; }
+    if (sz) {
+        trie = (const uint8_t*)((uintptr_t)linkedit->vmaddr + slide +
+                                (off - linkedit->fileoff));
+        trieSize = sz;
+    }
+    if (trie && trieSize) {
+        TrieWalker w;
+        w.base = trie;
+        w.size = trieSize;
+        w.maxNames = maxNames - count;
+        if (w.maxNames > 0) {
+            std::string prefix;
+            w.walk(0, prefix);
+            out += w.out;
+        }
+    } else {
+        out += "  exports: none\n";
+    }
+    return out;
+}
+
+std::string unityDiagnostics() {
+    std::string out = "\n=== unity images ===\n";
+    out += unityImageList();
+    const uint32_t n = _dyld_image_count();
+    int checked = 0;
+    for (uint32_t i = 0; i < n && checked < 3; i++) {
+        const char* nm = _dyld_get_image_name(i);
+        if (!nm) continue;
+        if (!strstr(nm, "UnityFramework") && !strstr(nm, "PUBGM") && !strstr(nm, "Unity")) continue;
+        out += "=== symbols in ";
+        out += nm;
+        out += " ===\n";
+        out += unitySymbols(i, 40);
+        checked++;
+    }
+    return out;
+}
+
+} // namespace
+
 std::string collect() {
     std::string out;
     out += "=== SilentEye dump ===\n";
     out += game::resolvedSummary();
     out += "\n";
+    out += unityDiagnostics();
+    out += "\n=== classes ===\n";
 
     if (!il2::load()) {
         out += "il2cpp api: not available (images=";
