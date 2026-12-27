@@ -22,7 +22,7 @@
 | `src/game.mm` | камера, список игроков, world→screen |
 | `src/esp.mm` | оверлейное окно, отрисовка ESP, CADisplayLink-цикл |
 | `src/aim.mm` | аимбот, silent aim, гуманизация |
-| `src/menu.mm` | тёмное меню danyaIOS: плавающая кнопка DI (размер регулируется) и панель с секциями ESP/AIM/SYSTEM |
+| `src/menu.mm` | тёмное меню danyaIOS в стиле табов HOME/ESP/AIM/SET, карточки-переключатели и слайдеры, плавающая кнопка DI с регулируемым размером |
 | `src/antiban.mm` | swizzle'ы ObjC + хуки libc/dyld |
 
 ## Сборка
