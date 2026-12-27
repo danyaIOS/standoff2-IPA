@@ -4,6 +4,7 @@
 #import "offsets.hpp"
 #import "signatures.hpp"
 #import <UIKit/UIKit.h>
+#include <stdio.h>
 #include <string.h>
 #include <vector>
 
@@ -448,6 +449,23 @@ const char* resolverLabel() {
     if (R.usedSig) return "sig";
     if (R.usedNames) return "names";
     return "none";
+}
+
+const char* resolvedSummary() {
+    static std::string s;
+    const char* rc = (R.rootClass && api.class_get_name) ? api.class_get_name(R.rootClass) : nullptr;
+    const char* pc = (R.playerClass && api.class_get_name) ? api.class_get_name(R.playerClass) : nullptr;
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+             "mode=%s resolved=%d sigCam=%d sigList=%d health=0x%zx team=0x%zx dead=0x%zx transform=0x%zx root=%s player=%s",
+             resolverLabel(),
+             R.resolved ? 1 : 0,
+             R.sigCam ? 1 : 0,
+             R.sigList ? 1 : 0,
+             R.offHealth, R.offTeam, R.offDead, R.offTransform,
+             rc ? rc : "-", pc ? pc : "-");
+    s = buf;
+    return s.c_str();
 }
 
 } // namespace game

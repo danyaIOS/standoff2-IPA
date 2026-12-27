@@ -24,7 +24,7 @@ jobs:
             -dynamiclib \
             -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
             -install_name @executable_path/Frameworks/SilentEye.dylib \
-            src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/signatures.mm \
+            src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/signatures.mm src/dumper.mm \
             -o SilentEye.dylib
           codesign -s - --force SilentEye.dylib
           file SilentEye.dylib

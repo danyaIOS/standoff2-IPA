@@ -24,6 +24,14 @@ struct Api {
     void         (*field_static_get_value)(void* field, void* value);
     void*        (*object_get_class)(void* obj);
     uint32_t     (*array_length)(void* array);
+    const char*  (*class_get_namespace)(void* klass);
+    void*        (*image_get_class)(void* image, size_t index);
+    size_t       (*image_get_class_count)(void* image);
+    void*        (*class_get_fields)(void* klass, void** iter);
+    const char*  (*field_get_name)(void* field);
+    void*        (*field_get_type)(void* field);
+    char*        (*type_get_name)(void* type);
+    void         (*free_mem)(void* ptr);
 };
 
 inline Api api{};
@@ -49,6 +57,14 @@ inline bool load() {
     api.field_static_get_value     = (decltype(api.field_static_get_value))S("il2cpp_field_static_get_value");
     api.object_get_class           = (decltype(api.object_get_class))S("il2cpp_object_get_class");
     api.array_length               = (decltype(api.array_length))S("il2cpp_array_length");
+    api.class_get_namespace        = (decltype(api.class_get_namespace))S("il2cpp_class_get_namespace");
+    api.image_get_class            = (decltype(api.image_get_class))S("il2cpp_image_get_class");
+    api.image_get_class_count      = (decltype(api.image_get_class_count))S("il2cpp_image_get_class_count");
+    api.class_get_fields           = (decltype(api.class_get_fields))S("il2cpp_class_get_fields");
+    api.field_get_name             = (decltype(api.field_get_name))S("il2cpp_field_get_name");
+    api.field_get_type             = (decltype(api.field_get_type))S("il2cpp_field_get_type");
+    api.type_get_name              = (decltype(api.type_get_name))S("il2cpp_type_get_name");
+    api.free_mem                   = (decltype(api.free_mem))S("il2cpp_free");
 
     ok = api.domain_get && api.domain_get_assemblies && api.assembly_get_image &&
          api.class_from_name && api.class_get_method_from_name;

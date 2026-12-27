@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 @class UIView;
@@ -70,11 +71,13 @@ namespace game {
     void  setRotation(const Quat& q);
     Quat  rotationTo(const Vec3& from, const Vec3& to);
     const char* resolverLabel();     // "sig", "names", "sig+names", "none"
+    const char* resolvedSummary();   // one-line dump of what was resolved
 }
 
 namespace aim      { void tick(float dt); }
 namespace antiban  { void install(); }
 namespace menu     { void install(); }
+namespace dump     { std::string collect(); }
 namespace esp {
     void   install();
     UIView* rootView();

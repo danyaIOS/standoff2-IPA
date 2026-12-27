@@ -17,6 +17,7 @@ static const CGFloat kRowH       = 34.0f;
 
 @implementation FMMenuView {
     CGFloat _panelH;
+    CFAbsoluteTime _statusHoldUntil;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -186,13 +187,42 @@ static const CGFloat kRowH       = 34.0f;
     self.statusLabel = status;
     y += 20.0f;
 
+    // Metadata dump: copies candidate classes and their fields to the clipboard.
+    UIButton* dumpBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    dumpBtn.frame = CGRectMake(kPad, y, kPanelWidth - kPad * 2, 30.0f);
+    dumpBtn.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.09f];
+    dumpBtn.layer.cornerRadius = 8.0f;
+    dumpBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    dumpBtn.titleLabel.font = [UIFont systemFontOfSize:12.0f weight:UIFontWeightSemibold];
+    [dumpBtn setTitle:@"Copy class dump" forState:UIControlStateNormal];
+    [dumpBtn setTitleColor:[UIColor colorWithWhite:0.95f alpha:1.0f] forState:UIControlStateNormal];
+    [dumpBtn addTarget:self action:@selector(onDump) forControlEvents:UIControlEventTouchUpInside];
+    [content addSubview:dumpBtn];
+    y += 36.0f;
+
     _panelH = y + 10.0f;
     p.frame = CGRectMake(0.0f, 0.0f, kPanelWidth, _panelH);
 }
 
 - (void)refreshStatus {
+    if (CFAbsoluteTimeGetCurrent() < _statusHoldUntil) return;
     self.statusLabel.text = [NSString stringWithFormat:@"entities: %lu · %s",
                              (unsigned long)gEntities.size(), game::resolverLabel()];
+}
+
+- (void)onDump {
+    self.statusLabel.text = @"collecting...";
+    _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 5.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        std::string report = dump::collect();
+        NSString* text = [NSString stringWithUTF8String:report.c_str()];
+        if (!text) text = @"";
+        [UIPasteboard generalPasteboard].string = text;
+        self.statusLabel.text = [NSString stringWithFormat:@"copied: %lu chars",
+                                 (unsigned long)text.length];
+        _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 5.0;
+    });
 }
 
 #pragma mark - Layout
