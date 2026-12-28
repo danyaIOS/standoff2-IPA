@@ -101,8 +101,18 @@ std::string fieldLine(void* field) {
 
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
-#include <mach/mach_vm.h>
+#include <mach/mach.h>
 #include <mach/vm_region.h>
+
+// The iOS SDK marks <mach/mach_vm.h> as unsupported; declare the one call
+// we need ourselves (the symbol lives in libSystem).
+extern "C" kern_return_t mach_vm_region(mach_port_t target_task,
+                                        mach_vm_address_t* address,
+                                        mach_vm_size_t* size,
+                                        vm_region_flavor_t flavor,
+                                        vm_region_info_t info,
+                                        mach_msg_type_number_t* infoCnt,
+                                        mach_port_t* object_name);
 
 namespace {
 
