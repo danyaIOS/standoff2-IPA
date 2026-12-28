@@ -137,17 +137,17 @@ static IMP fm_swap(Class cls, SEL sel, IMP repl) {
     return method_setImplementation(m, repl);
 }
 
-static void* gOrigSendEvent = nullptr;
-static void* gOrigWindows = nullptr;
-static void* gOrigCanOpen = nullptr;
-static void* gOrigFileExists = nullptr;
-static void* gOrigFileExistsDir = nullptr;
-static void* gOrigReadable = nullptr;
-static void* gOrigExecutable = nullptr;
-static void* gOrigAttributes = nullptr;
-static void* gOrigContents = nullptr;
-static void* gOrigReachable = nullptr;
-static void* gOrigEnvironment = nullptr;
+static IMP gOrigSendEvent = nullptr;
+static IMP gOrigWindows = nullptr;
+static IMP gOrigCanOpen = nullptr;
+static IMP gOrigFileExists = nullptr;
+static IMP gOrigFileExistsDir = nullptr;
+static IMP gOrigReadable = nullptr;
+static IMP gOrigExecutable = nullptr;
+static IMP gOrigAttributes = nullptr;
+static IMP gOrigContents = nullptr;
+static IMP gOrigReachable = nullptr;
+static IMP gOrigEnvironment = nullptr;
 
 static void repl_sendEvent(id self, SEL cmd, UIEvent* event) {
     if (event.type == UIEventTypeTouches) {
