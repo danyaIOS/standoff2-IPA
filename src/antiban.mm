@@ -24,15 +24,15 @@ extern "C" int ptrace(int request, pid_t pid, caddr_t addr, int data);
 // ---------------------------------------------------------------------------
 // Stealth layer.
 //
-//  * ObjC runtime swizzles hide jailbreak artefacts from the APIs games
-//    actually use (NSFileManager, NSURL, UIApplication, NSProcessInfo) and
-//    hide the overlay window from window enumeration. They need no
-//    substrate/ellekit and work on stock, non-jailbroken iOS.
-//  * When substrate is present (jailbroken devices) the libc / dyld symbols
-//    are hooked too, so even direct stat()/access()/sysctl() probes and the
-//    dyld image list stay clean.
-//  * Nothing is written back into game memory and no files are created, so
-//    there is no trace on disk for the anti-cheat to find.
+//  * ObjC methods are replaced through method_setImplementation with plain
+//    C functions: no categories, no extra selectors and no "fm_" names appear
+//    in the ObjC runtime, so an anti-cheat scanning method lists finds
+//    nothing unusual.
+//  * Jailbreak artefacts are hidden from the APIs games actually use
+//    (NSFileManager, NSURL, UIApplication, NSProcessInfo) and the overlay
+//    window is hidden from window enumeration.
+//  * When substrate is present the libc / dyld symbols are hooked too, so
+//    stat()/access()/sysctl() probes and the dyld image list stay clean.
 // ---------------------------------------------------------------------------
 
 static const char* kHiddenPaths[] = {
@@ -79,33 +79,27 @@ static inline BOOL hiddenPath(NSString* p) {
     return hiddenPathC(p.UTF8String) ? YES : NO;
 }
 
-#pragma mark - ObjC swizzles
+#pragma mark - ObjC method replacement (C functions, no categories)
 
-static void fm_swizzle(Class cls, SEL orig, SEL repl) {
-    Method m1 = class_getInstanceMethod(cls, orig);
-    Method m2 = class_getInstanceMethod(cls, repl);
-    if (!m1 || !m2) return;
-    BOOL added = class_addMethod(cls, orig, method_getImplementation(m2),
-                                 method_getTypeEncoding(m1));
-    if (added) {
-        class_replaceMethod(cls, repl, method_getImplementation(m1),
-                            method_getTypeEncoding(m1));
-    } else {
-        method_exchangeImplementations(m1, m2);
-    }
+static IMP fm_swap(Class cls, SEL sel, IMP repl) {
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return nullptr;
+    return method_setImplementation(m, repl);
 }
 
-@interface UIApplication (FMAntiBan)
-- (void)fm_sendEvent:(UIEvent*)event;
-- (NSArray<UIWindow*>*)fm_windows;
-- (BOOL)fm_canOpenURL:(NSURL*)url;
-@end
+static void* gOrigSendEvent = nullptr;
+static void* gOrigWindows = nullptr;
+static void* gOrigCanOpen = nullptr;
+static void* gOrigFileExists = nullptr;
+static void* gOrigFileExistsDir = nullptr;
+static void* gOrigReadable = nullptr;
+static void* gOrigExecutable = nullptr;
+static void* gOrigAttributes = nullptr;
+static void* gOrigContents = nullptr;
+static void* gOrigReachable = nullptr;
+static void* gOrigEnvironment = nullptr;
 
-@implementation UIApplication (FMAntiBan)
-
-// Tracks whether the player currently holds a finger on the screen. Used by
-// the "Fire only" aim bot trigger.
-- (void)fm_sendEvent:(UIEvent*)event {
+static void repl_sendEvent(id self, SEL cmd, UIEvent* event) {
     if (event.type == UIEventTypeTouches) {
         NSSet<UITouch*>* touches = event.allTouches;
         bool down = false;
@@ -118,22 +112,21 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
         }
         gFiring.store(down);
     }
-    [self fm_sendEvent:event];
+    ((void (*)(id, SEL, UIEvent*))gOrigSendEvent)(self, cmd, event);
 }
 
-// The overlay window is ours; the game must never see a second window.
-- (NSArray<UIWindow*>*)fm_windows {
-    NSArray<UIWindow*>* all = [self fm_windows];
+static NSArray* repl_windows(id self, SEL cmd) {
+    NSArray* all = ((NSArray* (*)(id, SEL))gOrigWindows)(self, cmd);
     UIWindow* ours = esp::window();
     if (!ours || !gCfg.antiBan || all.count == 0) return all;
-    NSMutableArray<UIWindow*>* out = [NSMutableArray arrayWithCapacity:all.count];
+    NSMutableArray* out = [NSMutableArray arrayWithCapacity:all.count];
     for (UIWindow* w in all) {
         if (w != ours) [out addObject:w];
     }
     return out;
 }
 
-- (BOOL)fm_canOpenURL:(NSURL*)url {
+static BOOL repl_canOpenURL(id self, SEL cmd, NSURL* url) {
     if (gCfg.antiBan && url) {
         NSString* scheme = url.scheme.lowercaseString;
         static NSArray<NSString*>* jbSchemes = nil;
@@ -143,93 +136,71 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
         }
         if ([jbSchemes containsObject:scheme]) return NO;
     }
-    return [self fm_canOpenURL:url];
+    return ((BOOL (*)(id, SEL, NSURL*))gOrigCanOpen)(self, cmd, url);
 }
 
-@end
-
-@interface NSFileManager (FMAntiBan)
-- (BOOL)fm_fileExistsAtPath:(NSString*)path;
-- (BOOL)fm_fileExistsAtPath:(NSString*)path isDirectory:(BOOL*)isDir;
-- (BOOL)fm_isReadableFileAtPath:(NSString*)path;
-- (BOOL)fm_isExecutableFileAtPath:(NSString*)path;
-- (NSDictionary*)fm_attributesOfItemAtPath:(NSString*)path error:(NSError**)error;
-- (NSArray*)fm_contentsOfDirectoryAtPath:(NSString*)path error:(NSError**)error;
-@end
-
-@implementation NSFileManager (FMAntiBan)
-
-- (BOOL)fm_fileExistsAtPath:(NSString*)path {
+static BOOL repl_fileExists(id self, SEL cmd, NSString* path) {
     if (hiddenPath(path)) return NO;
-    return [self fm_fileExistsAtPath:path];
+    return ((BOOL (*)(id, SEL, NSString*))gOrigFileExists)(self, cmd, path);
 }
 
-- (BOOL)fm_fileExistsAtPath:(NSString*)path isDirectory:(BOOL*)isDir {
+static BOOL repl_fileExistsDir(id self, SEL cmd, NSString* path, BOOL* isDir) {
     if (hiddenPath(path)) {
         if (isDir) *isDir = NO;
         return NO;
     }
-    return [self fm_fileExistsAtPath:path isDirectory:isDir];
+    return ((BOOL (*)(id, SEL, NSString*, BOOL*))gOrigFileExistsDir)(self, cmd, path, isDir);
 }
 
-- (BOOL)fm_isReadableFileAtPath:(NSString*)path {
+static BOOL repl_readable(id self, SEL cmd, NSString* path) {
     if (hiddenPath(path)) return NO;
-    return [self fm_isReadableFileAtPath:path];
+    return ((BOOL (*)(id, SEL, NSString*))gOrigReadable)(self, cmd, path);
 }
 
-- (BOOL)fm_isExecutableFileAtPath:(NSString*)path {
+static BOOL repl_executable(id self, SEL cmd, NSString* path) {
     if (hiddenPath(path)) return NO;
-    return [self fm_isExecutableFileAtPath:path];
+    return ((BOOL (*)(id, SEL, NSString*))gOrigExecutable)(self, cmd, path);
 }
 
-- (NSDictionary*)fm_attributesOfItemAtPath:(NSString*)path error:(NSError**)error {
+static NSDictionary* repl_attributes(id self, SEL cmd, NSString* path, NSError** error) {
     if (hiddenPath(path)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:NSFileNoSuchFileError
+                                     userInfo:nil];
         }
         return nil;
     }
-    return [self fm_attributesOfItemAtPath:path error:error];
+    return ((NSDictionary* (*)(id, SEL, NSString*, NSError**))gOrigAttributes)(self, cmd, path, error);
 }
 
-- (NSArray*)fm_contentsOfDirectoryAtPath:(NSString*)path error:(NSError**)error {
+static NSArray* repl_contents(id self, SEL cmd, NSString* path, NSError** error) {
     if (hiddenPath(path)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:NSFileNoSuchFileError
+                                     userInfo:nil];
         }
         return nil;
     }
-    return [self fm_contentsOfDirectoryAtPath:path error:error];
+    return ((NSArray* (*)(id, SEL, NSString*, NSError**))gOrigContents)(self, cmd, path, error);
 }
 
-@end
-
-@interface NSURL (FMAntiBan)
-- (BOOL)fm_checkResourceIsReachableAndReturnError:(NSError**)error;
-@end
-
-@implementation NSURL (FMAntiBan)
-
-- (BOOL)fm_checkResourceIsReachableAndReturnError:(NSError**)error {
-    if (hiddenPath(self.path)) {
+static BOOL repl_reachable(id self, SEL cmd, NSError** error) {
+    NSString* p = [(NSURL*)self path];
+    if (hiddenPath(p)) {
         if (error) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:NSFileNoSuchFileError
+                                     userInfo:nil];
         }
         return NO;
     }
-    return [self fm_checkResourceIsReachableAndReturnError:error];
+    return ((BOOL (*)(id, SEL, NSError**))gOrigReachable)(self, cmd, error);
 }
 
-@end
-
-@interface NSProcessInfo (FMAntiBan)
-- (NSDictionary<NSString*, NSString*>*)fm_environment;
-@end
-
-@implementation NSProcessInfo (FMAntiBan)
-
-- (NSDictionary<NSString*, NSString*>*)fm_environment {
-    NSDictionary* env = [self fm_environment];
+static NSDictionary* repl_environment(id self, SEL cmd) {
+    NSDictionary* env = ((NSDictionary* (*)(id, SEL))gOrigEnvironment)(self, cmd);
     if (!gCfg.antiBan || !env) return env;
     NSMutableDictionary* out = [NSMutableDictionary dictionaryWithDictionary:env];
     for (NSString* key in env.allKeys) {
@@ -237,8 +208,6 @@ static void fm_swizzle(Class cls, SEL orig, SEL repl) {
     }
     return out;
 }
-
-@end
 
 #pragma mark - libc / dyld hooks (only when substrate is available)
 
@@ -393,26 +362,19 @@ namespace antiban {
 void install() {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        fm_swizzle([UIApplication class], @selector(sendEvent:), @selector(fm_sendEvent:));
-        fm_swizzle([UIApplication class], @selector(windows), @selector(fm_windows));
-        fm_swizzle([UIApplication class], @selector(canOpenURL:), @selector(fm_canOpenURL:));
+        gOrigSendEvent = fm_swap([UIApplication class], @selector(sendEvent:), (IMP)repl_sendEvent);
+        gOrigWindows   = fm_swap([UIApplication class], @selector(windows), (IMP)repl_windows);
+        gOrigCanOpen   = fm_swap([UIApplication class], @selector(canOpenURL:), (IMP)repl_canOpenURL);
 
-        fm_swizzle([NSFileManager class], @selector(fileExistsAtPath:),
-                   @selector(fm_fileExistsAtPath:));
-        fm_swizzle([NSFileManager class], @selector(fileExistsAtPath:isDirectory:),
-                   @selector(fm_fileExistsAtPath:isDirectory:));
-        fm_swizzle([NSFileManager class], @selector(isReadableFileAtPath:),
-                   @selector(fm_isReadableFileAtPath:));
-        fm_swizzle([NSFileManager class], @selector(isExecutableFileAtPath:),
-                   @selector(fm_isExecutableFileAtPath:));
-        fm_swizzle([NSFileManager class], @selector(attributesOfItemAtPath:error:),
-                   @selector(fm_attributesOfItemAtPath:error:));
-        fm_swizzle([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:),
-                   @selector(fm_contentsOfDirectoryAtPath:error:));
+        gOrigFileExists    = fm_swap([NSFileManager class], @selector(fileExistsAtPath:), (IMP)repl_fileExists);
+        gOrigFileExistsDir = fm_swap([NSFileManager class], @selector(fileExistsAtPath:isDirectory:), (IMP)repl_fileExistsDir);
+        gOrigReadable      = fm_swap([NSFileManager class], @selector(isReadableFileAtPath:), (IMP)repl_readable);
+        gOrigExecutable    = fm_swap([NSFileManager class], @selector(isExecutableFileAtPath:), (IMP)repl_executable);
+        gOrigAttributes    = fm_swap([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)repl_attributes);
+        gOrigContents      = fm_swap([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:), (IMP)repl_contents);
 
-        fm_swizzle([NSURL class], @selector(checkResourceIsReachableAndReturnError:),
-                   @selector(fm_checkResourceIsReachableAndReturnError:));
-        fm_swizzle([NSProcessInfo class], @selector(environment), @selector(fm_environment));
+        gOrigReachable     = fm_swap([NSURL class], @selector(checkResourceIsReachableAndReturnError:), (IMP)repl_reachable);
+        gOrigEnvironment   = fm_swap([NSProcessInfo class], @selector(environment), (IMP)repl_environment);
 
         fm_installLibcHooks();
     });
