@@ -298,7 +298,7 @@ std::vector<ScanRegion> listRegions() {
     std::vector<ScanRegion> out;
     mach_vm_address_t addr = 0;
     for (int guard = 0; guard < 40000; guard++) {
-        vm_size_t size = 0;
+        mach_vm_size_t size = 0;
         vm_region_basic_info_data_64_t info;
         mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
         mach_port_t object = MACH_PORT_NULL;
