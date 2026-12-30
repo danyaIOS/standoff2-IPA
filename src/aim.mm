@@ -1,4 +1,5 @@
 #import "cheat.hpp"
+#import "offsets.hpp"
 #import <UIKit/UIKit.h>
 #include <mach/mach_time.h>
 #include <cmath>
@@ -6,7 +7,7 @@
 
 namespace {
 
-double nowSec() {
+double nowSecAim() {
     static mach_timebase_info_data_t tb = {0, 0};
     if (tb.denom == 0) mach_timebase_info(&tb);
     return (double)mach_absolute_time() * (double)tb.numer / (double)tb.denom / 1e9;
@@ -56,13 +57,14 @@ float rnd01() {
 namespace aim {
 
 void tick(float dt) {
-    const bool anyAim = gCfg.aimbot || gCfg.silentAim;
-    if (!anyAim || !game::ready()) {
+    const bool rage = gCfg.rage;
+    const bool anyAim = gCfg.aimbot || gCfg.silentAim || rage;
+    if (!anyAim || !game::ready() || menu::isOpen()) {
         A.target = nullptr;
         return;
     }
     // "Fire only" trigger: the player has a finger on the screen.
-    if (gCfg.aimOnFire && !gFiring.load()) {
+    if (gCfg.aimOnFire && !rage && !gFiring.load()) {
         A.target = nullptr;
         return;
     }
@@ -73,15 +75,20 @@ void tick(float dt) {
     CGSize screen = root ? root.bounds.size : [UIScreen mainScreen].bounds.size;
     const float cx = (float)screen.width * 0.5f;
     const float cy = (float)screen.height * 0.5f;
-    const float fov = gCfg.aimFov;
+    const float fov = rage ? 1.0e9f : gCfg.aimFov;
+
+    const bool head = rage ? true : gCfg.aimHead;
+    const bool teamFilter = gCfg.teamCheck && game::teamKnown();
+    const int myTeam = game::localTeam();
 
     Entity* best = nullptr;
     float bestD = fov;
 
     for (Entity& e : gEntities) {
         if (!e.onScreen || !e.alive) continue;
-        if (e.dist > gCfg.espDistance) continue;
-        const Vec2& p = gCfg.aimHead ? e.headScreen : e.chestScreen;
+        if (e.dist > offsets::kMaxCollectDist) continue;
+        if (teamFilter && e.team == myTeam) continue;
+        const Vec2& p = head ? e.headScreen : e.chestScreen;
         float dx = p.x - cx;
         float dy = p.y - cy;
         float d = sqrtf(dx * dx + dy * dy);
@@ -96,16 +103,18 @@ void tick(float dt) {
         return;
     }
 
-    const double now = nowSec();
+    const double now = nowSecAim();
+    const bool human = gCfg.humanize && !rage;
+    const bool instant = gCfg.silentAim || rage || !gCfg.aimbot;
 
     if (best->obj != A.target) {
         A.target = best->obj;
         A.acquiredAt = now;
         // Human reaction time: 70..160 ms, random per acquisition.
-        A.reactionDelay = gCfg.humanize ? (0.070 + 0.090 * rnd01()) : 0.0;
+        A.reactionDelay = human ? (0.070 + 0.090 * rnd01()) : 0.0;
         A.suppressUntil = 0.0;
         // Optional deliberate miss so hit patterns are not 100% consistent.
-        if (gCfg.missChance > 0.0f && rnd01() < gCfg.missChance) {
+        if (human && gCfg.missChance > 0.0f && rnd01() < gCfg.missChance) {
             A.suppressUntil = now + 0.35 + 0.45 * rnd01();
         }
     }
@@ -113,20 +122,19 @@ void tick(float dt) {
     if (now - A.acquiredAt < A.reactionDelay) return;
     if (now < A.suppressUntil) return;
 
-    Vec3 point = gCfg.aimHead ? best->head : best->chest;
-
-    if (gCfg.humanize) {
+    Vec3 point = head ? best->head : best->chest;
+    if (human) {
         // Sub-degree jitter: the hand is never perfectly still.
-        const float amp = 0.015f; // metres at target
+        const float amp = 0.015f;
         point.x += (rnd01() - 0.5f) * 2.0f * amp;
         point.y += (rnd01() - 0.5f) * 2.0f * amp;
     }
 
     Quat want = game::rotationTo(game::cameraPosition(), point);
 
-    if (gCfg.silentAim) {
-        // Silent mode: instant snap, only during the shooting window, no
-        // easing - so there is no visible "pull" of the crosshair.
+    if (instant) {
+        // Silent / rage mode: instant snap without any easing, so there is no
+        // visible "pull" of the crosshair while spraying.
         game::setRotation(want);
         return;
     }
@@ -137,7 +145,7 @@ void tick(float dt) {
 
     float speed = gCfg.aimSmooth;
     if (speed < 0.5f) speed = 0.5f;
-    if (gCfg.humanize) speed *= 0.82f + 0.36f * rnd01();
+    if (human) speed *= 0.82f + 0.36f * rnd01();
 
     float t = 1.0f - expf(-speed * dt);
     if (t > 1.0f) t = 1.0f;

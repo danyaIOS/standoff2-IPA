@@ -2,10 +2,10 @@
 #import "memory.hpp"
 #import "il2cpp.hpp"
 #import "offsets.hpp"
-#import "signatures.hpp"
 #import <UIKit/UIKit.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 CheatConfig gCfg;
@@ -16,49 +16,70 @@ namespace {
 
 using namespace il2;
 
+double nowSec() { return CFAbsoluteTimeGetCurrent(); }
+
 struct Runtime {
     bool resolved = false;
+    bool apiReady = false;
+    double lastResolveTry = 0.0;
+    double lastCollect = 0.0;
+    double lastRecoil = 0.0;
     std::vector<void*> images;
 
-    void* transformClass = nullptr;
-    void* cameraClass    = nullptr;
-    void* componentClass = nullptr;
+    // classes
+    void* kPlayer = nullptr;
+    void* kBiped = nullptr;
+    void* kCharView = nullptr;
+    void* kPlayerManager = nullptr;
+    void* kRecoil = nullptr;
+    void* kWeaponController = nullptr;
+    void* kCameraZoomer = nullptr;
+    void* kCamera = nullptr;
+    void* kObject = nullptr;
+    void* kComponent = nullptr;
+    void* kTransform = nullptr;
+    void* kGameObject = nullptr;
 
-    void* fnGetMain      = nullptr; // Camera* Camera::get_main()
-    void* fnW2S          = nullptr; // Vector3 Camera::WorldToScreenPoint(Camera*, Vector3)
-    void* fnPixW         = nullptr;
-    void* fnPixH         = nullptr;
-    void* fnGetTransform = nullptr; // Transform* Component::get_transform(Component*)
-    void* fnGetPos       = nullptr; // Vector3 Transform::get_position(Transform*)
-    void* fnGetRot       = nullptr; // Quaternion Transform::get_rotation(Transform*)
-    void* fnSetRot       = nullptr; // void Transform::set_rotation(Transform*, Quaternion)
+    // type objects for reflection calls
+    void* typePlayer = nullptr;
+    void* typeBiped = nullptr;
+    void* typeRecoil = nullptr;
 
-    void*  rootClass       = nullptr;
-    void*  rootStateField  = nullptr; // FieldInfo* of the singleton field
-    void*  playerClass     = nullptr;
-    size_t offRootList     = SIZE_MAX;
-    size_t offHealth       = SIZE_MAX;
-    size_t offTeam         = SIZE_MAX;
-    size_t offDead         = SIZE_MAX;
-    size_t offTransform    = SIZE_MAX;
+    // methods (MethodInfo* + native entry)
+    void* miCamMain = nullptr;      void* fnCamMain = nullptr;
+    void* miW2S = nullptr;          void* fnW2S = nullptr;
+    void* miPixW = nullptr;         void* fnPixW = nullptr;
+    void* miPixH = nullptr;         void* fnPixH = nullptr;
+    void* miGetComponent = nullptr; void* fnGetComponent = nullptr;
+    void* miGetTransform = nullptr; void* fnGetTransform = nullptr;
+    void* miGetPos = nullptr;       void* fnGetPos = nullptr;
+    void* miGetRot = nullptr;       void* fnGetRot = nullptr;
+    void* miSetRot = nullptr;       void* fnSetRot = nullptr;
+    void* miFindObjects = nullptr;  void* fnFindObjects = nullptr;
+    void* miFindByType = nullptr;   void* fnFindByType = nullptr;
 
-    void*  listClass       = nullptr;
-    size_t offListItems    = SIZE_MAX;
-    size_t offListSize     = SIZE_MAX;
+    // FieldInfo caches
+    void* fHealth[8] = {};    int nHealth = 0;
+    void* fMaxHealth[4] = {}; int nMaxHealth = 0;
+    void* fHead[8] = {};      int nHead = 0;
+    void* fRecoil[8] = {};    int nRecoil = 0;
+    void* fTeam = nullptr;
+    void* fAlive = nullptr;
+    void* fDead = nullptr;
+    void* fLocal = nullptr;
 
-    // signature-resolved sources (see signatures.hpp)
-    bool      sigCam       = false;
-    uintptr_t camSlot      = 0;
-    bool      sigList      = false;
-    uintptr_t listSlot     = 0;
-    bool      usedSig      = false;
-    bool      usedNames    = false;
+    // camera / view
+    void* cam = nullptr;
+    void* camTransform = nullptr;
+    Vec3 camPos;
+    float viewW = 0.0f, viewH = 0.0f;
+    float scale = 1.0f;
 
-    // refreshed every tick
-    void*  cam          = nullptr;
-    void*  camTransform = nullptr;
-    Vec3   camPos;
-    float  viewW = 0, viewH = 0, scale = 1;
+    // local player / team
+    int localTeamValue = 0;
+    bool localTeamKnown = false;
+
+    std::string summary;
 };
 
 Runtime R;
@@ -80,155 +101,275 @@ std::vector<void*>& images() {
     return R.images;
 }
 
-void* findClass(const char* ns, const char* const* names, size_t count) {
+void* findGameClass(const char* name) {
+    if (!name) return nullptr;
     for (void* img : images()) {
-        for (size_t i = 0; i < count; i++) {
-            void* k = api.class_from_name(img, ns, names[i]);
-            if (!k && ns && ns[0]) k = api.class_from_name(img, "", names[i]);
+        for (int i = 0; offsets::kClassNamespaces[i]; i++) {
+            void* k = api.class_from_name(img, offsets::kClassNamespaces[i], name);
             if (k) return k;
         }
     }
     return nullptr;
 }
 
-void* findClass1(const char* ns, const char* name) {
-    const char* names[1] = { name };
-    return findClass(ns, names, 1);
+void* findUnityClass(const char* name) {
+    if (!name) return nullptr;
+    for (void* img : images()) {
+        void* k = api.class_from_name(img, "UnityEngine", name);
+        if (k) return k;
+    }
+    return nullptr;
 }
 
 void* findMethod(void* klass, const char* name, int argc) {
-    if (!klass) return nullptr;
-    return methodPointer(api.class_get_method_from_name(klass, name, argc));
+    if (!klass || !api.class_get_method_from_name) return nullptr;
+    return api.class_get_method_from_name(klass, name, argc);
 }
 
-// Look for a field on the class and its parents.
-size_t findFieldOffset(void* klass, const char* const* names, size_t count) {
+void* findFieldSingle(void* klass, const char* name) {
+    if (!klass || !name) return nullptr;
     for (void* k = klass; k; k = api.class_get_parent ? api.class_get_parent(k) : nullptr) {
-        for (size_t i = 0; i < count; i++) {
-            void* f = api.class_get_field_from_name(k, names[i]);
-            if (f) return api.field_get_offset(f);
-        }
-        if (!api.class_get_parent) break;
-    }
-    return SIZE_MAX;
-}
-
-void* findFieldAny(void* klass, const char* const* names, size_t count) {
-    for (void* k = klass; k; k = api.class_get_parent ? api.class_get_parent(k) : nullptr) {
-        for (size_t i = 0; i < count; i++) {
-            void* f = api.class_get_field_from_name(k, names[i]);
-            if (f) return f;
-        }
+        void* f = api.class_get_field_from_name(k, name);
+        if (f) return f;
         if (!api.class_get_parent) break;
     }
     return nullptr;
 }
 
-#define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
+void* findField(void* klass, const char* const* names) {
+    if (!klass || !names) return nullptr;
+    for (int i = 0; names[i]; i++) {
+        void* f = findFieldSingle(klass, names[i]);
+        if (f) return f;
+    }
+    return nullptr;
+}
 
-// Sanity check for a signature-found player list candidate.
-bool looksLikeContainer(void* obj) {
-    if (!obj) return false;
-    void* cls = api.object_get_class ? api.object_get_class(obj) : nullptr;
-    if (!cls) return false;
-    const char* n = api.class_get_name ? api.class_get_name(cls) : nullptr;
-    if (n) return strstr(n, "List") != nullptr || strstr(n, "Array") != nullptr;
-    uint64_t len = mem::readOr<uint64_t>((uintptr_t)obj + 24, 0);
-    return len > 0 && len <= 4096;
+void* typeObjectFor(void* klass) {
+    if (!klass || !api.class_get_type || !api.type_get_object) return nullptr;
+    void* t = api.class_get_type(klass);
+    if (!t) return nullptr;
+    return api.type_get_object(t);
+}
+
+// ---- typed field access (il2cpp_field_get_value when exported) ------------
+
+bool fieldFloat(void* obj, void* field, float& out) {
+    if (!obj || !field) return false;
+    if (api.field_get_value) {
+        float v = 0.0f;
+        api.field_get_value(obj, field, &v);
+        out = v;
+        return true;
+    }
+    if (!api.field_get_offset) return false;
+    size_t off = api.field_get_offset(field);
+    return mem::read((uintptr_t)obj + off, out);
+}
+
+bool fieldInt(void* obj, void* field, int& out) {
+    if (!obj || !field) return false;
+    if (api.field_get_value) {
+        int32_t v = 0;
+        api.field_get_value(obj, field, &v);
+        out = (int)v;
+        return true;
+    }
+    if (!api.field_get_offset) return false;
+    size_t off = api.field_get_offset(field);
+    int32_t v = 0;
+    if (!mem::read((uintptr_t)obj + off, v)) return false;
+    out = (int)v;
+    return true;
+}
+
+bool fieldBool(void* obj, void* field, bool& out) {
+    if (!obj || !field) return false;
+    if (api.field_get_value) {
+        uint8_t v = 0;
+        api.field_get_value(obj, field, &v);
+        out = v != 0;
+        return true;
+    }
+    if (!api.field_get_offset) return false;
+    size_t off = api.field_get_offset(field);
+    uint8_t v = 0;
+    if (!mem::read((uintptr_t)obj + off, v)) return false;
+    out = v != 0;
+    return true;
+}
+
+bool fieldVec3(void* obj, void* field, Vec3& out) {
+    if (!obj || !field) return false;
+    if (api.field_get_value) {
+        Vec3 v;
+        api.field_get_value(obj, field, &v);
+        out = v;
+        return true;
+    }
+    if (!api.field_get_offset) return false;
+    size_t off = api.field_get_offset(field);
+    return mem::read((uintptr_t)obj + off, out);
+}
+
+const char* className(void* klass) {
+    if (!klass || !api.class_get_name) return "-";
+    const char* n = api.class_get_name(klass);
+    return n ? n : "?";
 }
 
 void resolveLocked() {
     if (R.resolved) return;
-    if (!il2::load() || images().empty()) return;
+    const double now = nowSec();
+    if (now - R.lastResolveTry < 1.0) return;
+    R.lastResolveTry = now;
 
-    R.cameraClass    = findClass1("UnityEngine", offsets::kUnityCamera);
-    R.componentClass = findClass1("UnityEngine", offsets::kUnityComponent);
-    R.transformClass = findClass1("UnityEngine", offsets::kUnityTransform);
-    if (!R.cameraClass || !R.componentClass || !R.transformClass) return;
-
-    R.fnGetMain      = findMethod(R.cameraClass, "get_main", 0);
-    R.fnW2S          = findMethod(R.cameraClass, "WorldToScreenPoint", 1);
-    R.fnPixW         = findMethod(R.cameraClass, "get_pixelWidth", 0);
-    R.fnPixH         = findMethod(R.cameraClass, "get_pixelHeight", 0);
-    R.fnGetTransform = findMethod(R.componentClass, "get_transform", 0);
-    R.fnGetPos       = findMethod(R.transformClass, "get_position", 0);
-    R.fnGetRot       = findMethod(R.transformClass, "get_rotation", 0);
-    R.fnSetRot       = findMethod(R.transformClass, "set_rotation", 1);
-    if (!R.fnW2S || !R.fnPixW || !R.fnPixH || !R.fnGetTransform ||
-        !R.fnGetPos || !R.fnGetRot || !R.fnSetRot)
+    if (!il2::load()) {
+        R.apiReady = false;
         return;
+    }
+    R.apiReady = true;
+    if (images().empty()) return;
 
-    // --- камера: сначала сигнатура, иначе Camera.get_main по имени --------
-    bool sigCam = false;
-    {
-        uintptr_t slot = 0;
-        if (sig::locate(sig::Target::Camera, slot)) {
-            uintptr_t camPtr = sig::readSlot(slot);
-            void* klass = mem::readOr<void*>(camPtr, nullptr);
-            if (camPtr && klass) {
-                R.camSlot = slot;
-                R.sigCam  = true;
-                sigCam    = true;
-            }
+    R.kCamera    = findUnityClass(offsets::kUnityCamera);
+    R.kObject    = findUnityClass(offsets::kUnityObject);
+    R.kComponent = findUnityClass(offsets::kUnityComponent);
+    R.kTransform = findUnityClass(offsets::kUnityTransform);
+    if (!R.kCamera || !R.kObject || !R.kComponent || !R.kTransform) return;
+
+    R.kPlayer = findGameClass(offsets::kPlayerClass);
+    if (!R.kPlayer) return;
+
+    R.kBiped            = findGameClass(offsets::kBipedClass);
+    R.kCharView         = findGameClass(offsets::kCharacterViewClass);
+    R.kPlayerManager    = findGameClass(offsets::kPlayerManagerClass);
+    R.kRecoil           = findGameClass(offsets::kRecoilClass);
+    R.kWeaponController = findGameClass(offsets::kWeaponControllerClass);
+    R.kCameraZoomer     = findGameClass(offsets::kCameraZoomerClass);
+
+    R.miCamMain      = findMethod(R.kCamera, "get_main", 0);
+    R.miW2S          = findMethod(R.kCamera, "WorldToScreenPoint", 1);
+    R.miPixW         = findMethod(R.kCamera, "get_pixelWidth", 0);
+    R.miPixH         = findMethod(R.kCamera, "get_pixelHeight", 0);
+    R.miGetComponent = findMethod(R.kComponent, "GetComponent", 1);
+    R.miGetTransform = findMethod(R.kComponent, "get_transform", 0);
+    R.miGetPos       = findMethod(R.kTransform, "get_position", 0);
+    R.miGetRot       = findMethod(R.kTransform, "get_rotation", 0);
+    R.miSetRot       = findMethod(R.kTransform, "set_rotation", 1);
+    R.miFindObjects  = findMethod(R.kObject, "FindObjectsOfType", 1);
+    R.miFindByType   = findMethod(R.kObject, "FindObjectsByType", 2);
+
+    R.fnCamMain      = methodPointer(R.miCamMain);
+    R.fnW2S          = methodPointer(R.miW2S);
+    R.fnPixW         = methodPointer(R.miPixW);
+    R.fnPixH         = methodPointer(R.miPixH);
+    R.fnGetComponent = methodPointer(R.miGetComponent);
+    R.fnGetTransform = methodPointer(R.miGetTransform);
+    R.fnGetPos       = methodPointer(R.miGetPos);
+    R.fnGetRot       = methodPointer(R.miGetRot);
+    R.fnSetRot       = methodPointer(R.miSetRot);
+    R.fnFindObjects  = methodPointer(R.miFindObjects);
+    R.fnFindByType   = methodPointer(R.miFindByType);
+
+    if (!R.fnCamMain || !R.fnW2S || !R.fnPixW || !R.fnPixH ||
+        !R.fnGetComponent || !R.fnGetTransform || !R.fnGetPos ||
+        !R.fnGetRot || !R.fnSetRot || (!R.fnFindObjects && !R.fnFindByType))
+        return;
+    if (!api.class_get_type || !api.type_get_object) return;
+
+    R.typePlayer = typeObjectFor(R.kPlayer);
+    if (!R.typePlayer) return;
+    R.typeBiped = R.kBiped ? typeObjectFor(R.kBiped) : nullptr;
+    R.typeRecoil = R.kRecoil ? typeObjectFor(R.kRecoil) : nullptr;
+
+    // ---- player fields ----------------------------------------------------
+    R.fTeam = findField(R.kPlayer, offsets::kTeamFields);
+    R.fAlive = findField(R.kPlayer, offsets::kAliveFields);
+    R.fDead = findField(R.kPlayer, offsets::kDeadFields);
+    R.fLocal = findField(R.kPlayer, offsets::kLocalFields);
+
+    R.nHealth = 0;
+    for (int i = 0; offsets::kHealthFields[i] && R.nHealth < 8; i++) {
+        void* f = findFieldSingle(R.kPlayer, offsets::kHealthFields[i]);
+        if (f) R.fHealth[R.nHealth++] = f;
+    }
+    R.nMaxHealth = 0;
+    for (int i = 0; offsets::kMaxHealthFields[i] && R.nMaxHealth < 4; i++) {
+        void* f = findFieldSingle(R.kPlayer, offsets::kMaxHealthFields[i]);
+        if (f) R.fMaxHealth[R.nMaxHealth++] = f;
+    }
+
+    R.nHead = 0;
+    if (R.kBiped) {
+        for (int i = 0; offsets::kHeadFields[i] && R.nHead < 8; i++) {
+            void* f = findFieldSingle(R.kBiped, offsets::kHeadFields[i]);
+            if (f) R.fHead[R.nHead++] = f;
         }
     }
-    if (!sigCam && !R.fnGetMain) return;
 
-    // --- список игроков: сигнатура, иначе синглтон + поле по имени --------
-    bool sigList = false;
-    {
-        uintptr_t slot = 0;
-        if (sig::locate(sig::Target::PlayerList, slot)) {
-            uintptr_t listPtr = sig::readSlot(slot);
-            if (looksLikeContainer((void*)listPtr)) {
-                R.listSlot = slot;
-                R.sigList  = true;
-                sigList    = true;
-            }
+    R.nRecoil = 0;
+    if (R.kRecoil) {
+        for (int i = 0; offsets::kRecoilFields[i] && R.nRecoil < 8; i++) {
+            void* f = findFieldSingle(R.kRecoil, offsets::kRecoilFields[i]);
+            if (f) R.fRecoil[R.nRecoil++] = f;
         }
     }
 
-    bool namesList = false;
-    if (!sigList) {
-        R.rootClass = findClass("", offsets::kRootClasses, COUNT_OF(offsets::kRootClasses));
-        if (R.rootClass) {
-            R.rootStateField = findFieldAny(R.rootClass, offsets::kRootSingletonFields,
-                                            COUNT_OF(offsets::kRootSingletonFields));
-            R.offRootList = findFieldOffset(R.rootClass, offsets::kListFields,
-                                            COUNT_OF(offsets::kListFields));
-            if (R.rootStateField && R.offRootList != SIZE_MAX) namesList = true;
-        }
-        if (!namesList) return;
-    }
+    R.resolved = true;
 
-    // --- поля игрока по именам (могут быть переименованы) ------------------
-    bool namesFields = false;
-    R.playerClass = findClass("", offsets::kPlayerClasses, COUNT_OF(offsets::kPlayerClasses));
-    if (R.playerClass) {
-        R.offHealth    = findFieldOffset(R.playerClass, offsets::kHealthFields, COUNT_OF(offsets::kHealthFields));
-        R.offTeam      = findFieldOffset(R.playerClass, offsets::kTeamFields, COUNT_OF(offsets::kTeamFields));
-        R.offDead      = findFieldOffset(R.playerClass, offsets::kDeadFields, COUNT_OF(offsets::kDeadFields));
-        R.offTransform = findFieldOffset(R.playerClass, offsets::kTransformFields, COUNT_OF(offsets::kTransformFields));
-        namesFields = (R.offHealth != SIZE_MAX || R.offDead != SIZE_MAX ||
-                       R.offTransform != SIZE_MAX || R.offTeam != SIZE_MAX);
-    }
-
-    // --- здоровье по сигнатуре, если имя поля не нашлось -------------------
-    bool sigHealth = false;
-    if (R.offHealth == SIZE_MAX) {
-        size_t off = 0;
-        if (sig::locateOffset(sig::Target::HealthOffset, off) && off >= 0x10 && off < 0x4000) {
-            R.offHealth = off;
-            sigHealth   = true;
-        }
-    }
-
-    R.usedSig   = sigCam || sigList || sigHealth;
-    R.usedNames = (!sigCam && R.fnGetMain) || namesList || namesFields;
-    R.resolved  = true;
+    char buf[384];
+    snprintf(buf, sizeof(buf),
+             "player=%s biped=%s recoil=%s hp=%d head=%d team=%d local=%d find=%s",
+             className(R.kPlayer), className(R.kBiped), className(R.kRecoil),
+             R.nHealth, R.nHead, R.fTeam ? 1 : 0, R.fLocal ? 1 : 0,
+             R.fnFindObjects ? "FindObjectsOfType" : "FindObjectsByType");
+    R.summary = buf;
 }
 
-#undef COUNT_OF
+bool w2s(const Vec3& w, Vec2& out) {
+    if (!R.cam || !R.fnW2S || R.viewW <= 0.0f || R.viewH <= 0.0f) return false;
+    Vec3 sp = ((Vec3 (*)(void*, Vec3, void*))R.fnW2S)(R.cam, w, R.miW2S);
+    if (sp.z <= 0.01f) return false;
+    const float s = R.scale > 0.0f ? R.scale : 1.0f;
+    out.x = sp.x / s;
+    out.y = (R.viewH - sp.y) / s;
+    return true;
+}
+
+void* findObjectsOf(void* typeObj, void* miFind, void* fnFind, void* miByType, void* fnByType) {
+    if (!typeObj) return nullptr;
+    if (fnFind && miFind)
+        return ((void* (*)(void*, void*))fnFind)(typeObj, miFind);
+    if (fnByType && miByType)
+        return ((void* (*)(void*, int, void*))fnByType)(typeObj, 0, miByType);
+    return nullptr;
+}
+
+uint64_t arrayCount(void* arr) {
+    if (!arr) return 0;
+    if (api.array_length) return (uint64_t)api.array_length(arr);
+    return mem::readOr<uint64_t>((uintptr_t)arr + 24, 0);
+}
+
+void applyNoRecoilLocked() {
+    if (!R.kRecoil || !R.typeRecoil || R.nRecoil <= 0) return;
+    if (!api.field_set_value) return;
+
+    void* arr = findObjectsOf(R.typeRecoil, R.miFindObjects, R.fnFindObjects,
+                              R.miFindByType, R.fnFindByType);
+    uint64_t count = arrayCount(arr);
+    if (count == 0 || count > 64) return;
+
+    const uintptr_t data = (uintptr_t)arr + 32;
+    for (uint64_t i = 0; i < count; i++) {
+        void* rc = mem::readOr<void*>(data + (uintptr_t)i * 8, nullptr);
+        if (!rc) continue;
+        for (int k = 0; k < R.nRecoil; k++) {
+            float zero = 0.0f;
+            api.field_set_value(rc, R.fRecoil[k], &zero);
+        }
+    }
+}
 
 } // namespace
 
@@ -251,24 +392,22 @@ const Vec3& cameraPosition() {
     return R.camPos;
 }
 
-bool worldToScreen(const Vec3& w, Vec2& out) {
-    if (!R.cam || !R.fnW2S || R.viewW <= 0 || R.viewH <= 0) return false;
-    Vec3 sp = ((Vec3 (*)(void*, Vec3))R.fnW2S)(R.cam, w);
-    if (sp.z <= 0.01f) return false;
-    float s = R.scale > 0 ? R.scale : 1.0f;
-    out.x = sp.x / s;
-    out.y = (R.viewH - sp.y) / s;
-    return true;
+bool teamKnown() {
+    return R.localTeamKnown;
+}
+
+int localTeam() {
+    return R.localTeamValue;
 }
 
 void currentRotation(Quat& out) {
     if (!R.camTransform || !R.fnGetRot) return;
-    out = ((Quat (*)(void*))R.fnGetRot)(R.camTransform);
+    out = ((Quat (*)(void*, void*))R.fnGetRot)(R.camTransform, R.miGetRot);
 }
 
 void setRotation(const Quat& q) {
     if (!R.camTransform || !R.fnSetRot) return;
-    ((void (*)(void*, Quat))R.fnSetRot)(R.camTransform, q);
+    ((void (*)(void*, Quat, void*))R.fnSetRot)(R.camTransform, q, R.miSetRot);
 }
 
 Quat rotationTo(const Vec3& from, const Vec3& to) {
@@ -329,143 +468,171 @@ void tick() {
     gEntities.clear();
 
     if (!R.resolved) {
-        static double lastTry = 0.0;
-        double now = CFAbsoluteTimeGetCurrent();
-        if (now - lastTry > 1.5) {
-            lastTry = now;
-            resolveLocked();
-        }
-        if (!R.resolved) return;
+        resolveLocked();
+        return;
     }
 
+    const double now = nowSec();
+    if (now - R.lastCollect < offsets::kCollectInterval) {
+        if (gCfg.noRecoil && now - R.lastRecoil > offsets::kRecoilInterval) {
+            R.lastRecoil = now;
+            applyNoRecoilLocked();
+        }
+        return;
+    }
+    R.lastCollect = now;
+
     // --- camera -----------------------------------------------------------
-    void* cam = nullptr;
-    if (R.sigCam) cam = (void*)sig::readSlot(R.camSlot);
-    if (!cam && R.fnGetMain) cam = ((void* (*)())R.fnGetMain)();
+    void* cam = ((void* (*)(void*))R.fnCamMain)(R.miCamMain);
     if (!cam) return;
     R.cam = cam;
 
-    int pw = ((int (*)(void*))R.fnPixW)(cam);
-    int ph = ((int (*)(void*))R.fnPixH)(cam);
+    const int pw = ((int (*)(void*, void*))R.fnPixW)(cam, R.miPixW);
+    const int ph = ((int (*)(void*, void*))R.fnPixH)(cam, R.miPixH);
     if (pw <= 0 || ph <= 0) return;
     R.viewW = (float)pw;
     R.viewH = (float)ph;
 
-    void* camT = ((void* (*)(void*))R.fnGetTransform)(cam);
+    void* camT = ((void* (*)(void*, void*))R.fnGetTransform)(cam, R.miGetTransform);
     if (!camT) return;
     R.camTransform = camT;
-    R.camPos = ((Vec3 (*)(void*))R.fnGetPos)(camT);
+    R.camPos = ((Vec3 (*)(void*, void*))R.fnGetPos)(camT, R.miGetPos);
 
-    // --- player list ------------------------------------------------------
-    void* listObj = nullptr;
-    if (R.sigList) {
-        listObj = (void*)sig::readSlot(R.listSlot);
-    } else if (R.rootStateField) {
-        void* root = nullptr;
-        api.field_static_get_value(R.rootStateField, &root);
-        if (root) listObj = mem::readOr<void*>((uintptr_t)root + R.offRootList, nullptr);
-    }
-    if (!listObj) return;
+    // --- players (Object.FindObjectsOfType(PlayerController)) -------------
+    void* arr = findObjectsOf(R.typePlayer, R.miFindObjects, R.fnFindObjects,
+                             R.miFindByType, R.fnFindByType);
+    const uint64_t count = arrayCount(arr);
+    if (count == 0 || count > 128) return;
 
-    void* items = nullptr;
-    uint32_t count = 0;
+    const uintptr_t data = (uintptr_t)arr + 32;
+    std::vector<Entity> list;
+    list.reserve(16);
 
-    void* cls = api.object_get_class ? api.object_get_class(listObj) : nullptr;
-    const char* cname = (cls && api.class_get_name) ? api.class_get_name(cls) : "";
-    bool isList = cname && strstr(cname, "List") != nullptr;
+    void* localObj = nullptr;
+    int localTeamVal = 0;
+    bool localTeamKnown = false;
 
-    if (isList) {
-        if (R.listClass != cls) {
-            R.listClass = cls;
-            const char* itemNames[] = { "_items", "items" };
-            const char* sizeNames[] = { "_size", "_count" };
-            R.offListItems = findFieldOffset(cls, itemNames, 2);
-            R.offListSize  = findFieldOffset(cls, sizeNames, 2);
-        }
-        if (R.offListItems == SIZE_MAX || R.offListSize == SIZE_MAX) return;
-        items = mem::readOr<void*>((uintptr_t)listObj + R.offListItems, nullptr);
-        int size = mem::readOr<int>((uintptr_t)listObj + R.offListSize, 0);
-        if (size > 0) count = (uint32_t)size;
-    } else {
-        // il2cpp array: data at +32, length at +24
-        items = (void*)((uintptr_t)listObj + 32);
-        uint64_t len = mem::readOr<uint64_t>((uintptr_t)listObj + 24, 0);
-        if (len > 4096) return;
-        count = (uint32_t)len;
-    }
-    if (!items || count == 0 || count > 4096) return;
-
-    // --- entities ---------------------------------------------------------
-    const float maxDist = gCfg.espDistance + 15.0f;
-
-    for (uint32_t i = 0; i < count; i++) {
-        if (gEntities.size() >= (size_t)offsets::kMaxEntities) break;
-
-        void* pl = mem::readOr<void*>((uintptr_t)items + (uintptr_t)i * sizeof(void*), nullptr);
+    for (uint64_t i = 0; i < count && list.size() < (size_t)offsets::kMaxEntities; i++) {
+        void* pl = mem::readOr<void*>(data + (uintptr_t)i * 8, nullptr);
         if (!pl) continue;
 
-        bool dead = R.offDead != SIZE_MAX
-            ? mem::readOr<uint8_t>((uintptr_t)pl + R.offDead, 0) != 0
-            : false;
-        float hp = R.offHealth != SIZE_MAX
-            ? mem::readOr<float>((uintptr_t)pl + R.offHealth, 100.0f)
-            : 100.0f;
-        if (dead || hp <= 0.0f) continue;
+        bool alive = true;
+        if (R.fDead) {
+            bool dead = false;
+            if (fieldBool(pl, R.fDead, dead) && dead) alive = false;
+        }
+        if (R.fAlive) {
+            bool a = true;
+            if (fieldBool(pl, R.fAlive, a) && !a) alive = false;
+        }
+        float hp = 100.0f;
+        for (int k = 0; k < R.nHealth; k++) {
+            float v = 0.0f;
+            if (fieldFloat(pl, R.fHealth[k], v)) { hp = v; break; }
+        }
+        if (hp <= 0.0f) alive = false;
+        float maxHp = 100.0f;
+        for (int k = 0; k < R.nMaxHealth; k++) {
+            float v = 0.0f;
+            if (fieldFloat(pl, R.fMaxHealth[k], v) && v > 0.0f) { maxHp = v; break; }
+        }
 
-        void* tr = nullptr;
-        if (R.offTransform != SIZE_MAX)
-            tr = mem::readOr<void*>((uintptr_t)pl + R.offTransform, nullptr);
-        if (!tr) tr = ((void* (*)(void*))R.fnGetTransform)(pl);
+        void* tr = ((void* (*)(void*, void*))R.fnGetTransform)(pl, R.miGetTransform);
         if (!tr) continue;
+        Vec3 feet = ((Vec3 (*)(void*, void*))R.fnGetPos)(tr, R.miGetPos);
+        if (feet.x == 0.0f && feet.y == 0.0f && feet.z == 0.0f) continue;
 
-        Vec3 feet = ((Vec3 (*)(void*))R.fnGetPos)(tr);
-        float d = (feet - R.camPos).length();
-        if (d < 0.8f || d > maxDist) continue; // 0.8m = skip the local player
+        const float d = (feet - R.camPos).length();
+        if (d > offsets::kMaxCollectDist) continue;
+
+        Vec3 head(feet.x, feet.y + offsets::kHeadHeight, feet.z);
+        if (R.kBiped && R.typeBiped && R.nHead > 0) {
+            void* biped = ((void* (*)(void*, void*, void*))R.fnGetComponent)(
+                pl, R.typeBiped, R.miGetComponent);
+            if (biped) {
+                for (int k = 0; k < R.nHead; k++) {
+                    Vec3 h;
+                    if (fieldVec3(biped, R.fHead[k], h) &&
+                        (h.x != 0.0f || h.y != 0.0f || h.z != 0.0f)) {
+                        head = h;
+                        break;
+                    }
+                }
+            }
+        }
 
         Entity e;
-        e.obj   = pl;
-        e.feet  = feet;
-        e.head  = Vec3(feet.x, feet.y + offsets::kHeadHeight, feet.z);
+        e.obj = pl;
+        e.feet = feet;
+        e.head = head;
         e.chest = Vec3(feet.x, feet.y + offsets::kChestHeight, feet.z);
-        e.dist  = d;
-        e.hp    = hp;
-        e.team  = R.offTeam != SIZE_MAX
-            ? (int)mem::readOr<int32_t>((uintptr_t)pl + R.offTeam, 0)
-            : 0;
-        e.alive = true;
+        e.dist = d;
+        e.hp = hp;
+        e.maxHp = maxHp;
+        e.alive = alive;
+        if (R.fTeam) {
+            int tv = 0;
+            if (fieldInt(pl, R.fTeam, tv)) e.team = tv;
+        }
 
-        if (!worldToScreen(e.head, e.headScreen)) continue;
-        if (!worldToScreen(e.chest, e.chestScreen)) continue;
-        if (!worldToScreen(e.feet, e.feetScreen)) continue;
-        e.onScreen = true;
+        e.onScreen = w2s(e.head, e.headScreen) &&
+                     w2s(e.chest, e.chestScreen) &&
+                     w2s(e.feet, e.feetScreen);
 
+        bool flagLocal = false;
+        if (R.fLocal) fieldBool(pl, R.fLocal, flagLocal);
+        if (flagLocal && !localObj) {
+            localObj = pl;
+            localTeamVal = e.team;
+            localTeamKnown = R.fTeam != nullptr;
+        }
+
+        list.push_back(e);
+    }
+
+    if (list.empty()) return;
+
+    // Fallback local player detection: the camera sits at the local player's
+    // head, so their feet are ~1.7 m below it — nearest entity wins.
+    if (!localObj) {
+        size_t best = SIZE_MAX;
+        float bestD = 6.0f;
+        for (size_t i = 0; i < list.size(); i++) {
+            if (list[i].dist < bestD) {
+                bestD = list[i].dist;
+                best = i;
+            }
+        }
+        if (best != SIZE_MAX) {
+            localObj = list[best].obj;
+            localTeamVal = list[best].team;
+            localTeamKnown = R.fTeam != nullptr;
+        }
+    }
+    R.localTeamValue = localTeamVal;
+    R.localTeamKnown = localTeamKnown;
+
+    for (const Entity& e : list) {
+        if (localObj && e.obj == localObj) continue;
+        if (!e.alive) continue;
         gEntities.push_back(e);
+    }
+
+    if (gCfg.noRecoil && now - R.lastRecoil > offsets::kRecoilInterval) {
+        R.lastRecoil = now;
+        applyNoRecoilLocked();
     }
 }
 
 const char* resolverLabel() {
-    if (!R.resolved) return "none";
-    if (R.usedSig && R.usedNames) return "sig+names";
-    if (R.usedSig) return "sig";
-    if (R.usedNames) return "names";
-    return "none";
+    if (!il2::api.domain_get) return "no il2cpp";
+    if (!R.resolved) return "waiting";
+    return "ok";
 }
 
 const char* resolvedSummary() {
-    static std::string s;
-    const char* rc = (R.rootClass && api.class_get_name) ? api.class_get_name(R.rootClass) : nullptr;
-    const char* pc = (R.playerClass && api.class_get_name) ? api.class_get_name(R.playerClass) : nullptr;
-    char buf[512];
-    snprintf(buf, sizeof(buf),
-             "mode=%s resolved=%d sigCam=%d sigList=%d health=0x%zx team=0x%zx dead=0x%zx transform=0x%zx root=%s player=%s",
-             resolverLabel(),
-             R.resolved ? 1 : 0,
-             R.sigCam ? 1 : 0,
-             R.sigList ? 1 : 0,
-             R.offHealth, R.offTeam, R.offDead, R.offTransform,
-             rc ? rc : "-", pc ? pc : "-");
-    s = buf;
-    return s.c_str();
+    if (R.summary.empty()) return "waiting for game classes";
+    return R.summary.c_str();
 }
 
 } // namespace game

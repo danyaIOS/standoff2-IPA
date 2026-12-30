@@ -1,37 +1,113 @@
-name: Build SilentEye.dylib
+name: Build dclient (Standoff 2 IPA + dylib)
 
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct https URL of a decrypted Standoff 2 1.2.0 IPA (optional)"
+        required: false
+        default: ""
+      ipa_asset:
+        description: "Release asset name that contains a direct IPA URL (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build dylib
+      - name: Build insert_dylib
         run: |
           set -e
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang++ \
-            -std=c++17 -fobjc-arc -O2 -fvisibility=hidden \
-            -arch arm64 -arch arm64e \
-            -miphoneos-version-min=14.0 \
-            -isysroot "$SDK" \
-            -I src \
-            -dynamiclib \
-            -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
-            -install_name @executable_path/Frameworks/SilentEye.dylib \
-            src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/signatures.mm src/dumper.mm \
-            -o SilentEye.dylib
-          codesign -s - --force SilentEye.dylib
-          file SilentEye.dylib
-          ls -la SilentEye.dylib
+          git clone --depth 1 https://github.com/Tyilo/insert_dylib /tmp/insert_dylib
+          clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib/insert_dylib
+          echo "/tmp/insert_dylib" >> "$GITHUB_PATH"
 
-      - name: Upload artifact
+      - name: Build dclient.dylib (arm64 + arm64e, iOS 15.0+)
+        run: bash scripts/build_dylib.sh dist/dclient.dylib
+
+      - name: Upload dylib artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SilentEye-dylib
-          path: SilentEye.dylib
+          name: dclient-dylib
+          path: dist/dclient.dylib
+
+      - name: Obtain source IPA
+        id: ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_URL: ${{ github.event.inputs.ipa_url }}
+          VAR_URL: ${{ vars.SOURCE_IPA_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p cache
+          rm -f cache/source.ipa
+          url=""
+          if [ -n "${INPUT_URL:-}" ]; then
+            url="$INPUT_URL"
+          elif [ -n "${VAR_URL:-}" ]; then
+            url="$VAR_URL"
+          else
+            url="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --paginate \
+              --jq '.[].assets[] | select(.name | test("\\.ipa$")) | select(.name | test("^(dclient|DanyaCheat)") | not) | .browser_download_url' \
+              | head -n 1 || true)"
+          fi
+          if [ -n "$url" ]; then
+            echo "Downloading source IPA: $url"
+            curl -fL --retry 3 --retry-delay 5 -o cache/source.ipa "$url" || rm -f cache/source.ipa
+          fi
+          if [ ! -s cache/source.ipa ]; then
+            echo "::warning::No source IPA from input / SOURCE_IPA_URL / release asset; trying decrypt.day"
+            bash scripts/fetch_decrypt_day.sh cache/source.ipa || rm -f cache/source.ipa
+          fi
+          if [ -s cache/source.ipa ]; then
+            ls -lh cache/source.ipa
+            file cache/source.ipa
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Source IPA is missing. dylib was built and uploaded as artifact 'dclient-dylib'. To get the IPA: upload a decrypted Standoff 2 1.2.0 IPA as a release asset named 'source.ipa' (or Standoff2_1.2.0.ipa), set the SOURCE_IPA_URL repository variable, or run the workflow manually with ipa_url."
+          fi
+
+      - name: Inject dclient into IPA and re-sign
+        if: steps.ipa.outputs.have == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          bash scripts/inject_ipa.sh cache/source.ipa out/dclient_Standoff2_1.2.0.ipa dist/dclient.dylib
+          ls -lh out/
+
+      - name: Upload patched IPA artifact
+        if: steps.ipa.outputs.have == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dclient-ipa
+          path: out/dclient_Standoff2_1.2.0.ipa
+          retention-days: 30
+
+      - name: Publish GitHub release
+        if: steps.ipa.outputs.have == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="standoff2-1.2.0-dclient"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "dclient — Standoff 2 1.2.0 (IPA + dylib)" --notes-file RELEASE_NOTES.md
+          fi
+          SIZE=$(stat -f%z out/dclient_Standoff2_1.2.0.ipa)
+          if [ "$SIZE" -le 2147483648 ]; then
+            gh release upload "$TAG" out/dclient_Standoff2_1.2.0.ipa dist/dclient.dylib --clobber
+          else
+            echo "IPA is larger than 2 GiB, uploading split parts..."
+            ( cd out && rm -f dclient_Standoff2_1.2.0.ipa.part-* && split -b 1800m dclient_Standoff2_1.2.0.ipa dclient_Standoff2_1.2.0.ipa.part- )
+            gh release upload "$TAG" out/dclient_Standoff2_1.2.0.ipa.part-* dist/dclient.dylib --clobber
+          fi

@@ -121,7 +121,7 @@ namespace {
 bool nameInteresting(const char* nm) {
     if (!nm) return false;
     return strstr(nm, "Shadow") || strstr(nm, "Tracker") || strstr(nm, "Unity") ||
-           strstr(nm, "il2cpp") || strstr(nm, "SilentEye");
+           strstr(nm, "il2cpp") || strstr(nm, "dclient");
 }
 
 std::string unityImageList() {
@@ -422,7 +422,7 @@ std::string probeText() {
 
 std::string collect() {
     std::string out;
-    out += "=== SilentEye dump ===\n";
+    out += "=== dclient dump ===\n";
     out += game::resolvedSummary();
     out += "\n";
     out += unityDiagnostics();

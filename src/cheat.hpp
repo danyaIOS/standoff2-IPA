@@ -25,26 +25,31 @@ struct Vec3 {
 struct Quat { float x = 0, y = 0, z = 0, w = 1; };
 
 struct CheatConfig {
-    bool  esp           = false;
-    float espDistance   = 275.0f;   // metres, the whole point of the request
+    // ---- RAGE ------------------------------------------------------------
+    bool  rage          = false;   // blatant mode: full-screen FOV, instant, no humanize
+    bool  aimbot        = false;   // smooth aim assist
+    bool  silentAim     = false;   // instant snap (no smoothing) at the shot
+    bool  aimHead       = true;    // head instead of chest
+    bool  aimOnFire     = true;    // only while a finger is on the screen
+    bool  humanize      = true;    // reaction delay, micro jitter, easing
+    bool  teamCheck     = false;   // ignore teammates when the game exposes teams
+    float aimFov        = 140.0f;  // radius around the crosshair, points
+    float aimSmooth     = 7.0f;    // higher = faster pull
+    float missChance    = 0.0f;    // 0..1 deliberate miss chance (humanize)
+
+    // ---- ESP -------------------------------------------------------------
+    bool  esp           = true;
     bool  espBox        = true;
     bool  espHealth     = true;
-    bool  espDistanceTx = true;
-    bool  espSnapline   = false;
+    bool  espDistance   = true;
     bool  espHeadDot    = true;
+    bool  espSnapline   = false;
+    bool  showFov       = true;
+    float espDistanceLimit = 275.0f;
 
-    bool  aimbot        = false;
-    bool  silentAim     = false;
-    bool  aimHead       = true;
-    float aimFov        = 140.0f;   // radius around the crosshair, in points
-    float aimSmooth     = 7.0f;     // higher = snaps faster
-    bool  aimOnFire     = true;     // aim only while a finger is on the screen
-    bool  humanize      = true;     // reaction delay, micro jitter, easing
-    float missChance    = 0.0f;     // 0..1 chance to deliberately miss a target
-
+    // ---- MISC ------------------------------------------------------------
+    bool  noRecoil      = false;
     bool  antiBan       = true;
-
-    float buttonSize    = 48.0f;  // size of the floating DI button, points
 };
 
 extern CheatConfig gCfg;
@@ -57,6 +62,7 @@ struct Entity {
     Vec2   headScreen, chestScreen, feetScreen;
     float  dist       = 0.0f;
     float  hp         = 100.0f;
+    float  maxHp      = 100.0f;
     int    team       = 0;
     bool   alive      = true;
     bool   onScreen   = false;
@@ -65,20 +71,25 @@ struct Entity {
 namespace game {
     void  resolve();                 // resolve metadata, safe to call repeatedly
     bool  ready();
-    void  tick();                    // refresh camera + entity list
-    bool  worldToScreen(const Vec3& w, Vec2& out);
+    void  tick();                    // refresh camera + entity list (main thread)
     float screenScale();
     const Vec3& cameraPosition();
     void  currentRotation(Quat& out);
     void  setRotation(const Quat& q);
     Quat  rotationTo(const Vec3& from, const Vec3& to);
-    const char* resolverLabel();     // "sig", "names", "sig+names", "none"
-    const char* resolvedSummary();   // one-line dump of what was resolved
+    bool  teamKnown();
+    int   localTeam();
+    const char* resolverLabel();     // "no il2cpp", "waiting", "ok"
+    const char* resolvedSummary();   // one-line diagnostic for the menu
 }
 
 namespace aim      { void tick(float dt); }
 namespace antiban  { void install(); }
-namespace menu     { void install(); }
+namespace menu {
+    void install();
+    bool isOpen();
+    void openFromTripleTap();
+}
 namespace dump     { std::string collect(); }
 namespace esp {
     void   install();

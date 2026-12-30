@@ -1,28 +1,42 @@
 #import "cheat.hpp"
+#import "offsets.hpp"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-@interface FMESPView : UIView
+@interface DCRenderView : UIView
 @end
 
-@implementation FMESPView
+@implementation DCRenderView
 
 - (void)drawRect:(CGRect)rect {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (!ctx) return;
-    if (!gCfg.esp) return;
 
     const CGSize size = self.bounds.size;
     if (size.width < 1 || size.height < 1) return;
 
-    const float maxDist = gCfg.espDistance > 1.0f ? gCfg.espDistance : 1.0f;
+    // FOV circle (visible even when ESP is off).
+    if (gCfg.showFov && (gCfg.aimbot || gCfg.silentAim || gCfg.rage)) {
+        CGFloat r = gCfg.rage ? MIN(size.width, size.height) * 0.5f : gCfg.aimFov;
+        if (r > 2.0f) {
+            CGContextSetLineWidth(ctx, 1.2f);
+            CGContextSetStrokeColorWithColor(ctx,
+                [UIColor colorWithRed:0.47f green:0.35f blue:0.98f alpha:0.55f].CGColor);
+            CGContextStrokeEllipseInRect(ctx,
+                CGRectMake(size.width * 0.5f - r, size.height * 0.5f - r, r * 2.0f, r * 2.0f));
+        }
+    }
+
+    if (!gCfg.esp) return;
+
+    const float maxDist = gCfg.espDistanceLimit > 1.0f ? gCfg.espDistanceLimit : 1.0f;
 
     CGContextSetLineWidth(ctx, 1.2f);
     CGContextSetShouldAntialias(ctx, YES);
 
     for (const Entity& e : gEntities) {
         if (!e.alive || !e.onScreen) continue;
-        if (e.dist > gCfg.espDistance) continue;
+        if (e.dist > gCfg.espDistanceLimit) continue;
 
         const float h = e.feetScreen.y - e.headScreen.y;
         if (h < 5.0f) continue;
@@ -35,10 +49,10 @@
         if (t < 0.0f) t = 0.0f;
         if (t > 1.0f) t = 1.0f;
 
-        // Near = warm orange, far = cool cyan.
-        UIColor* col = [UIColor colorWithRed:1.0f - 0.80f * t
-                                       green:0.78f
-                                        blue:0.20f + 0.75f * t
+        // Near = warm red/orange, far = cool violet/cyan.
+        UIColor* col = [UIColor colorWithRed:1.0f - 0.55f * t
+                                       green:0.62f - 0.30f * t
+                                        blue:0.25f + 0.70f * t
                                        alpha:0.95f];
 
         if (gCfg.espSnapline) {
@@ -61,7 +75,7 @@
         }
 
         if (gCfg.espHealth) {
-            float frac = e.hp / 100.0f;
+            float frac = e.maxHp > 0.0f ? e.hp / e.maxHp : 0.0f;
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
 
@@ -76,7 +90,7 @@
             CGContextFillRect(ctx, CGRectMake(x - 7.0f, y + (h - bh), bw, bh));
         }
 
-        if (gCfg.espDistanceTx) {
+        if (gCfg.espDistance) {
             NSString* txt = [NSString stringWithFormat:@"%.0f m", e.dist];
             NSDictionary* attrs = @{
                 NSFontAttributeName: [UIFont systemFontOfSize:10.0f weight:UIFontWeightSemibold],
@@ -93,10 +107,10 @@
 
 // The overlay window forwards touches to the game unless the menu caught
 // them, so the game keeps receiving input as if nothing were on top.
-@interface FMOverlayWindow : UIWindow
+@interface DCSurfaceWindow : UIWindow
 @end
 
-@implementation FMOverlayWindow
+@implementation DCSurfaceWindow
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     UIView* v = [super hitTest:point withEvent:event];
@@ -106,15 +120,15 @@
 
 @end
 
-static UIWindow*    gWindow = nil;
-static FMESPView*   gESP    = nil;
-static CADisplayLink* gLink = nil;
-static double       gLast   = 0.0;
+static UIWindow*       gWindow = nil;
+static DCRenderView*   gESP    = nil;
+static CADisplayLink*  gLink   = nil;
+static double          gLast   = 0.0;
 
-@interface FMTicker : NSObject
+@interface DCFrameTicker : NSObject
 @end
 
-@implementation FMTicker
+@implementation DCFrameTicker
 
 - (void)tick:(CADisplayLink*)link {
     double now = link.timestamp;
@@ -130,9 +144,9 @@ static double       gLast   = 0.0;
 
 @end
 
-static void fm_startDisplayLink(void) {
+static void dc_startDisplayLink(void) {
     if (gLink) return;
-    FMTicker* ticker = [[FMTicker alloc] init];
+    DCFrameTicker* ticker = [[DCFrameTicker alloc] init];
     gLink = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
         gLink.preferredFrameRateRange = CAFrameRateRangeMake(20.0f, 60.0f, 60.0f);
@@ -140,7 +154,7 @@ static void fm_startDisplayLink(void) {
     [gLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 }
 
-static void fm_createOverlay(void) {
+static void dc_createOverlay(void) {
     if (gWindow) return;
 
     UIApplication* app = [UIApplication sharedApplication];
@@ -157,12 +171,9 @@ static void fm_createOverlay(void) {
     }
     if (!scene) return;
 
-    FMOverlayWindow* w = [[FMOverlayWindow alloc] initWithWindowScene:scene];
-    CGRect sb = [UIScreen mainScreen].bounds;
-    if (@available(iOS 13.0, *)) {
-        CGRect cb = scene.coordinateSpace.bounds;
-        if (cb.size.width > 0 && cb.size.height > 0) sb = cb;
-    }
+    DCSurfaceWindow* w = [[DCSurfaceWindow alloc] initWithWindowScene:scene];
+    CGRect sb = scene.coordinateSpace.bounds;
+    if (sb.size.width < 1 || sb.size.height < 1) sb = [UIScreen mainScreen].bounds;
     w.frame = sb;
     w.windowLevel = UIWindowLevelAlert + 10.0f;
     w.backgroundColor = [UIColor clearColor];
@@ -173,7 +184,7 @@ static void fm_createOverlay(void) {
     vc.view.userInteractionEnabled = YES;
     w.rootViewController = vc;
 
-    FMESPView* esp = [[FMESPView alloc] initWithFrame:vc.view.bounds];
+    DCRenderView* esp = [[DCRenderView alloc] initWithFrame:vc.view.bounds];
     esp.backgroundColor = [UIColor clearColor];
     esp.opaque = NO;
     esp.userInteractionEnabled = NO;
@@ -186,7 +197,7 @@ static void fm_createOverlay(void) {
     gWindow = w;
 
     menu::install();
-    fm_startDisplayLink();
+    dc_startDisplayLink();
 }
 
 namespace esp {
@@ -199,15 +210,15 @@ void install() {
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                        fm_createOverlay();
+                        dc_createOverlay();
                     }];
         [nc addObserverForName:UIApplicationDidFinishLaunchingNotification
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                        fm_createOverlay();
+                        dc_createOverlay();
                     }];
-        fm_createOverlay();
+        dc_createOverlay();
     });
 }
 

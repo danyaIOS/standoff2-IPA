@@ -1,55 +1,76 @@
 #pragma once
 // ---------------------------------------------------------------------------
-// Metadata names that change between PUBG Mobile versions.
-// Everything below is resolved by name at runtime through il2cpp, so when
-// the game renames a class or a field only this file needs updating.
+// Metadata names for Standoff 2 iOS 1.2.0 (Unity IL2CPP).
+// Everything below is resolved at runtime through the IL2CPP reflection API,
+// so when Axlebolt renames a class or a field only this file needs updating.
+// The "Copy class dump" button in the menu produces the exact class/field
+// list of the running build if a name stops matching.
 // ---------------------------------------------------------------------------
 
 namespace offsets {
 
-// Assemblies scanned for gameplay classes.
-inline const char* kAssemblies[] = {
-    "Assembly-CSharp.dll",
-    "Assembly-CSharp-firstpass.dll",
+// Namespaces searched for gameplay classes (Standoff 2 1.2.0).
+inline const char* kClassNamespaces[] = {
+    "Axlebolt.Standoff.Player",
+    "Axlebolt.Standoff.Inventory",
+    "Axlebolt.Standoff.Inventory.Gun",
+    "Axlebolt.Standoff.Inventory.Weapon",
+    "Axlebolt.Standoff.Controls",
+    "Axlebolt.Standoff.Game.UI",
+    "Axlebolt.Standoff.Game",
+    "Axlebolt.Standoff.Common",
+    "Axlebolt.Standoff",
+    "Axlebolt.Utilities",
+    "Axlebolt.Cam",
+    "Axlebolt.Ballistics.Simulation",
+    "",
+    nullptr
 };
 
-// Root object that owns the match state / player list.
-inline const char* kRootClasses[] = {
-    "GameFacade", "GameProxy", "GameState", "GameWorld", "World", "BattleManager",
-};
-inline const char* kRootSingletonFields[] = {
-    "Instance", "s_Instance", "m_Instance", "instance",
+// Gameplay classes.
+inline const char* kPlayerClass             = "PlayerController";
+inline const char* kBipedClass              = "BipedMap";
+inline const char* kCharacterViewClass      = "PlayerCharacterView";
+inline const char* kPlayerManagerClass      = "PlayerManager";
+inline const char* kRecoilClass             = "RecoilControl";
+inline const char* kWeaponControllerClass   = "WeaponController";
+inline const char* kCameraZoomerClass       = "CameraScopeZoomer";
+
+// Per-player fields (first match wins; each list is nullptr-terminated).
+inline const char* kHealthFields[]    = { "_hp", "_health", "health", "Health", "_currentHp", "hp", nullptr };
+inline const char* kMaxHealthFields[] = { "_maxHp", "_maxHealth", "maxHealth", "MaxHealth", nullptr };
+inline const char* kTeamFields[]      = { "_team", "team", "Team", "playerTeam", "_teamId", "TeamId", nullptr };
+inline const char* kAliveFields[]     = { "_alive", "isAlive", "IsAlive", "_isAlive", "alive", nullptr };
+inline const char* kDeadFields[]      = { "_dead", "isDead", "IsDead", "_isDead", "dead", nullptr };
+inline const char* kLocalFields[]     = { "_isLocal", "isLocal", "_isLocalPlayer", "isLocalPlayer",
+                                          "_localPlayer", "isLocal", nullptr };
+
+// BipedMap head world position (Vector3 field or Transform fallback).
+inline const char* kHeadFields[] = {
+    "headPosition", "HeadPosition", "_headWorldPosition", "headWorldPosition",
+    "_headPos", "_head", nullptr
 };
 
-// Field of the root object that holds the container of players
-// (either Player[] or List<Player>).
-inline const char* kListFields[] = {
-    "m_PlayerList", "PlayerList", "m_AllPlayers", "allPlayers", "players", "m_Players",
+// RecoilControl float fields zeroed by "No Recoil".
+inline const char* kRecoilFields[] = {
+    "_multiplier", "multiplier", "RecoilMultiplier",
+    "_recoilMultiplier", "recoilMultiplier", nullptr
 };
-
-// Candidate player class names.
-inline const char* kPlayerClasses[] = {
-    "Player", "UAEPlayer", "GamePlayer", "PlayerCharacter", "BattlePlayer",
-};
-
-// Per-player fields. A value of true in the "dead" field means the player is
-// dead (the check is done on a single byte / bool).
-inline const char* kHealthFields[]    = { "m_Health", "Health", "hp", "HP", "m_Hp", "m_HP" };
-inline const char* kTeamFields[]      = { "m_TeamID", "TeamID", "team", "m_Team", "m_iTeam" };
-inline const char* kDeadFields[]      = { "m_IsDead", "IsDead", "isDead", "bDead", "m_bDead", "dead" };
-inline const char* kTransformFields[] = { "m_Transform", "Transform", "transform", "m_CachedTransform" };
 
 // Unity built-ins (stable across versions).
-inline const char* kUnityCamera     = "UnityEngine.Camera";
-inline const char* kUnityComponent  = "UnityEngine.Component";
-inline const char* kUnityTransform  = "UnityEngine.Transform";
+inline const char* kUnityCamera     = "Camera";
+inline const char* kUnityObject     = "Object";
+inline const char* kUnityComponent  = "Component";
+inline const char* kUnityTransform  = "Transform";
+inline const char* kUnityGameObject = "GameObject";
 
-// Height of a standing character, used to rebuild the head / chest points
-// from the feet (transform position).
-inline constexpr float kHeadHeight  = 1.72f;
-inline constexpr float kChestHeight = 1.20f;
+// Fallback body heights (metres) when no BipedMap head position is available.
+inline constexpr float kHeadHeight  = 1.68f;
+inline constexpr float kChestHeight = 1.15f;
 
-// Hard cap on entities processed per frame (keeps the render loop cheap).
-inline constexpr int kMaxEntities = 120;
+inline constexpr int   kMaxEntities       = 64;
+inline constexpr float kMaxCollectDist    = 420.0f; // metres, hard cap for entity collection
+inline constexpr float kCollectInterval   = 0.08f;  // seconds
+inline constexpr float kRecoilInterval    = 0.50f;  // seconds
 
 } // namespace offsets

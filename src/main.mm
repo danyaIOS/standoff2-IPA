@@ -6,15 +6,20 @@
 // library is built with -fvisibility=hidden: no exported symbols that a
 // scanner could recognise as a cheat.
 __attribute__((constructor))
-static void fm_init(void) {
-    gCfg.antiBan = true;
+static void dc_init(void) {
+    @autoreleasepool {
+        NSString* bid = [NSBundle mainBundle].bundleIdentifier;
+        if (bid && ![bid hasPrefix:@"com.axlebolt"]) return;
 
-    // Stealth first: from this point on jailbreak probes see a clean device.
-    antiban::install();
+        gCfg.antiBan = true;
 
-    // Overlay/menu need a live run loop and a window scene.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        esp::install();
-        game::resolve();
-    });
+        // Stealth first: from this point on jailbreak probes see a clean device.
+        antiban::install();
+
+        // Overlay/menu need a live run loop and a window scene.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            esp::install();
+            game::resolve();
+        });
+    }
 }

@@ -13,8 +13,8 @@
 //
 // dlsym(RTLD_DEFAULT) alone is not enough: UnityFramework is loaded by the
 // app with a local scope, so its exports are invisible to the global lookup.
-// We therefore try every loaded image's dlopen handle and, as a last resort,
-// read the image's LC_SYMTAB (nlist) directly.
+// We therefore try the UnityFramework handle first, then every loaded image,
+// and as a last resort read the image's LC_SYMTAB (nlist) directly.
 namespace il2 {
 
 struct Api {
@@ -30,6 +30,8 @@ struct Api {
     void*        (*class_get_method_from_name)(void* klass, const char* name, int argc);
     void*        (*resolve_icall)(const char* name);
     void         (*field_static_get_value)(void* field, void* value);
+    void         (*field_get_value)(void* obj, void* field, void* value);
+    void         (*field_set_value)(void* obj, void* field, const void* value);
     void*        (*object_get_class)(void* obj);
     uint32_t     (*array_length)(void* array);
     const char*  (*class_get_namespace)(void* klass);
@@ -39,6 +41,8 @@ struct Api {
     const char*  (*field_get_name)(void* field);
     void*        (*field_get_type)(void* field);
     char*        (*type_get_name)(void* type);
+    void*        (*class_get_type)(void* klass);
+    void*        (*type_get_object)(void* type);
     void         (*free_mem)(void* ptr);
 };
 
@@ -49,16 +53,22 @@ inline Api api{};
 inline std::vector<void*>& imageHandles() {
     static std::vector<void*> handles;
     if (handles.empty()) {
+        const uint32_t n = _dyld_image_count();
+        // UnityFramework goes first: that is where il2cpp lives.
+        for (uint32_t pass = 0; pass < 3; pass++) {
+            for (uint32_t i = 0; i < n; i++) {
+                const char* nm = _dyld_get_image_name(i);
+                if (!nm) continue;
+                const bool isUnity = strstr(nm, "UnityFramework") != nullptr;
+                if ((pass == 0) != isUnity) continue;
+                if (pass == 2) continue; // third pass handled below (dlopen(NULL))
+                void* h = dlopen(nm, RTLD_NOW | RTLD_NOLOAD);
+                if (!h && isUnity) h = dlopen(nm, RTLD_NOW);
+                if (h) handles.push_back(h);
+            }
+        }
         void* self = dlopen(NULL, RTLD_NOW);
         if (self) handles.push_back(self);
-        const uint32_t n = _dyld_image_count();
-        for (uint32_t i = 0; i < n; i++) {
-            const char* nm = _dyld_get_image_name(i);
-            if (!nm) continue;
-            void* h = dlopen(nm, RTLD_NOW | RTLD_NOLOAD);
-            if (!h) h = dlopen(nm, RTLD_NOW);
-            if (h) handles.push_back(h);
-        }
     }
     return handles;
 }
@@ -150,6 +160,8 @@ inline bool load() {
     api.class_get_method_from_name = (decltype(api.class_get_method_from_name))R("il2cpp_class_get_method_from_name");
     api.resolve_icall              = (decltype(api.resolve_icall))R("il2cpp_resolve_icall");
     api.field_static_get_value     = (decltype(api.field_static_get_value))R("il2cpp_field_static_get_value");
+    api.field_get_value            = (decltype(api.field_get_value))R("il2cpp_field_get_value");
+    api.field_set_value            = (decltype(api.field_set_value))R("il2cpp_field_set_value");
     api.object_get_class           = (decltype(api.object_get_class))R("il2cpp_object_get_class");
     api.array_length               = (decltype(api.array_length))R("il2cpp_array_length");
     api.class_get_namespace        = (decltype(api.class_get_namespace))R("il2cpp_class_get_namespace");
@@ -159,6 +171,8 @@ inline bool load() {
     api.field_get_name             = (decltype(api.field_get_name))R("il2cpp_field_get_name");
     api.field_get_type             = (decltype(api.field_get_type))R("il2cpp_field_get_type");
     api.type_get_name              = (decltype(api.type_get_name))R("il2cpp_type_get_name");
+    api.class_get_type             = (decltype(api.class_get_type))R("il2cpp_class_get_type");
+    api.type_get_object            = (decltype(api.type_get_object))R("il2cpp_type_get_object");
     api.free_mem                   = (decltype(api.free_mem))R("il2cpp_free");
 
     ok = api.domain_get && api.domain_get_assemblies && api.assembly_get_image &&
@@ -182,7 +196,6 @@ struct Array {
     void* monitor;
     void* bounds;
     uint64_t maxLength;
-    // elements start here (offset 32 on 64-bit)
     inline uintptr_t data() const { return (uintptr_t)this + 32; }
 };
 
