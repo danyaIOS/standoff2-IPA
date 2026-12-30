@@ -28,8 +28,9 @@ jobs:
         run: |
           set -e
           git clone --depth 1 https://github.com/Tyilo/insert_dylib /tmp/insert_dylib
-          clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib/insert_dylib
-          echo "/tmp/insert_dylib" >> "$GITHUB_PATH"
+          mkdir -p /tmp/insert_dylib/bin
+          clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib/bin/insert_dylib
+          echo "/tmp/insert_dylib/bin" >> "$GITHUB_PATH"
 
       - name: Build dclient.dylib (arm64 + arm64e, iOS 15.0+)
         run: bash scripts/build_dylib.sh dist/dclient.dylib
