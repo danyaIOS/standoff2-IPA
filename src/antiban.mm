@@ -8,6 +8,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#if __has_include(<ptrauth.h>)
+#include <ptrauth.h>
+#endif
 
 extern "C" kern_return_t vm_protect(vm_map_t target_task, vm_address_t address,
                                     vm_size_t size, boolean_t set_maximum,
@@ -651,8 +654,140 @@ bool imageHiddenNow() {
     return true;
 }
 
-void scrubHeaders() {
-    if (gScrubbed) return;
+// ---- lansense-style Warden patch -------------------------------------------
+// Warden lives inside UnityFramework and calls the dyld image APIs through
+// its own GOT. We replace those GOT slots with filtered wrappers that skip
+// our dylib, so Warden counts/ sees exactly the same images as in a clean
+// game, even if the system list itself cannot be edited.
+
+bool gWardenPatched = false;
+bool gWardenTried = false;
+
+uint32_t (*gRealImageCount)(void) = nullptr;
+const char* (*gRealImageName)(uint32_t) = nullptr;
+const struct mach_header* (*gRealImageHeader)(uint32_t) = nullptr;
+
+uint32_t wardenImageCount(void) {
+    if (!gRealImageCount) return 0;
+    const uint32_t n = gRealImageCount();
+    if (!gSelfHeader) return n;
+    for (uint32_t i = 0; i < n; i++) {
+        if (gRealImageHeader && (uintptr_t)gRealImageHeader(i) == gSelfHeader) {
+            return n > 0 ? n - 1 : 0;
+        }
+    }
+    return n;
+}
+
+const struct mach_header* wardenImageHeader(uint32_t idx) {
+    if (!gRealImageHeader) return nullptr;
+    if (!gSelfHeader || !gRealImageCount) return gRealImageHeader(idx);
+    const uint32_t n = gRealImageCount();
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct mach_header* h = gRealImageHeader(i);
+        if ((uintptr_t)h == gSelfHeader) continue;
+        if (out == idx) return h;
+        out++;
+    }
+    return nullptr;
+}
+
+const char* wardenImageName(uint32_t idx) {
+    if (!gRealImageName) return nullptr;
+    if (!gSelfHeader || !gRealImageCount) return gRealImageName(idx);
+    const uint32_t n = gRealImageCount();
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct mach_header* h = gRealImageHeader ? gRealImageHeader(i) : nullptr;
+        if ((uintptr_t)h == gSelfHeader) continue;
+        if (out == idx) return gRealImageName(i);
+        out++;
+    }
+    return nullptr;
+}
+
+uintptr_t makeReplacementPtr(uintptr_t original, uintptr_t realFn, void* replacement) {
+    if (original == realFn) return (uintptr_t)replacement;
+#if __has_feature(ptrauth_calls)
+    return (uintptr_t)ptrauth_sign_unauthenticated(replacement, ptrauth_key_asia, 0);
+#else
+    return (uintptr_t)replacement;
+#endif
+}
+
+void patchWardenImports() {
+    if (gWardenPatched || gWardenTried) return;
+    gWardenTried = true;
+    if (!gSelfHeader) return;
+    const uintptr_t realCount = (uintptr_t)&_dyld_image_count;
+    const uintptr_t realName = (uintptr_t)&_dyld_get_image_name;
+    const uintptr_t realHeader = (uintptr_t)&_dyld_get_image_header;
+    if (!gRealImageCount) gRealImageCount = (uint32_t (*)(void))realCount;
+    if (!gRealImageName) gRealImageName = (const char* (*)(uint32_t))realName;
+    if (!gRealImageHeader) gRealImageHeader = (const struct mach_header* (*)(uint32_t))realHeader;
+
+    const uint32_t n = _dyld_image_count();
+    const struct mach_header_64* uf = nullptr;
+    intptr_t ufSlide = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const char* nm = _dyld_get_image_name(i);
+        if (!nm || !strstr(nm, "UnityFramework")) continue;
+        uf = (const struct mach_header_64*)_dyld_get_image_header(i);
+        ufSlide = _dyld_get_image_vmaddr_slide(i);
+        break;
+    }
+    if (!uf || uf->magic != MH_MAGIC_64) return;
+
+    const uintptr_t mask = 0x0000FFFFFFFFFFFFULL;
+    bool gotCount = false, gotName = false, gotHeader = false;
+
+    uintptr_t cur = (uintptr_t)uf + sizeof(struct mach_header_64);
+    for (uint32_t c = 0; c < uf->ncmds; c++) {
+        struct load_command lc;
+        if (!readMem(cur, &lc, sizeof(lc)) || lc.cmdsize < 8 || lc.cmdsize > 65536) break;
+        if (lc.cmd == LC_SEGMENT_64) {
+            struct segment_command_64 seg;
+            if (readMem(cur, &seg, sizeof(seg))) {
+                const bool isData = strstr(seg.segname, "DATA") != nullptr ||
+                                    strstr(seg.segname, "AUTH") != nullptr;
+                if (isData) {
+                    const uintptr_t base = (uintptr_t)(seg.vmaddr + ufSlide);
+                    const size_t size = (size_t)seg.vmsize;
+                    if (size > 16 && size < 128 * 1024 * 1024) {
+                        for (size_t off = 0; off + 8 <= size; off += 8) {
+                            uintptr_t val = 0;
+                            memcpy(&val, (const void*)(base + off), 8);
+                            const uintptr_t low = val & mask;
+                            void* repl = nullptr;
+                            uintptr_t real = 0;
+                            if (!gotCount && low == (realCount & mask)) {
+                                real = realCount; repl = (void*)&wardenImageCount; gotCount = true;
+                            } else if (!gotName && low == (realName & mask)) {
+                                real = realName; repl = (void*)&wardenImageName; gotName = true;
+                            } else if (!gotHeader && low == (realHeader & mask)) {
+                                real = realHeader; repl = (void*)&wardenImageHeader; gotHeader = true;
+                            }
+                            if (repl) {
+                                uintptr_t newVal = makeReplacementPtr(val, real, repl);
+                                makeWritable((void*)(base + off), 8);
+                                memcpy((void*)(base + off), &newVal, 8);
+                                if (gotCount && gotName && gotHeader) {
+                                    gWardenPatched = true;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cur += lc.cmdsize;
+    }
+    gWardenPatched = gotCount || gotName || gotHeader;
+}
+
+void scrubHeaders() {    if (gScrubbed) return;
     Dl_info info;
     if (!dladdr((void*)&scrubHeaders, &info) || !info.dli_fbase) return;
     gSelfHeader = (uintptr_t)info.dli_fbase;
@@ -678,15 +813,26 @@ namespace antiban {
 void install() {
     scrubHeaders();
     hideOwnImage();
+    patchWardenImports();
 }
 
 void tick() {
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
+    if (!gWardenPatched) {
+        static CFAbsoluteTime lastTry = 0;
+        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (lastTry <= 0 || now - lastTry > 1.5) {
+            lastTry = now;
+            gWardenTried = false;
+            patchWardenImports();
+        }
+    }
 }
 
 const char* status() {
     if (imageHiddenNow()) return "hidden";
+    if (gWardenPatched) return "hidden(warden)";
     if (gAllImages) return "visible";
     static char buf[48];
     snprintf(buf, sizeof(buf), "no ptr(%s)", gLocateMethod);
