@@ -402,7 +402,10 @@ void resolveLocked() {
     R.kTransform = findUnityClass(offsets::kUnityTransform);
     if (!R.kCamera || !R.kObject || !R.kComponent || !R.kTransform) return;
 
-    R.kPlayer = findGameClass(offsets::kPlayerClass);
+    R.kPlayer = nullptr;
+    for (int i = 0; offsets::kPlayerClasses[i] && !R.kPlayer; i++) {
+        R.kPlayer = findGameClass(offsets::kPlayerClasses[i]);
+    }
     if (!R.kPlayer) return;
 
     R.kBiped            = findGameClass(offsets::kBipedClass);

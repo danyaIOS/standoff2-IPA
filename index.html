@@ -1,11 +1,224 @@
 <!doctype html>
-<html>
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>analyzer</title>
+<title>IPA analyzer</title>
+<style>
+  body { background:#0b0b0d; color:#e6e6e6; font:13px/1.4 -apple-system,Menlo,monospace; padding:12px; }
+  h1 { font-size:16px; margin:0 0 10px; }
+  label { display:block; background:#1d1d21; border:1px solid #333; border-radius:10px; padding:14px; text-align:center; margin-bottom:10px; }
+  input { display:none; }
+  pre { white-space:pre-wrap; word-break:break-all; background:#111; padding:10px; border-radius:8px; font-size:10.5px; }
+</style>
 </head>
 <body>
-<p>analyzer</p>
+<h1>IPA analyzer</h1>
+<label for="f" id="lbl">Выбрать IPA (lansense)</label>
+<input type="file" id="f" accept=".ipa,application/octet-stream">
+<pre id="out">ожидание файла…</pre>
+<script>
+const out = document.getElementById('out');
+function log(s) { out.textContent += '\n' + s; }
+function u16(b, o) { return b[o] | (b[o + 1] << 8); }
+function u32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+function u64(b, o) { return u32(b, o) + u32(b, o + 4) * 4294967296; }
+function ascii(b, o, n) { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(b[o + i]); return s; }
+function utf8(b) { return new TextDecoder().decode(b); }
+function hex(n) { return '0x' + n.toString(16); }
+
+async function readSlice(file, start, end) {
+  const ab = await file.slice(start, end).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  const ab = await new Response(stream).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+// Inflate only the first `need` bytes of a raw-deflate stream.
+async function inflateHead(bytes, need) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total < need) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+  } catch (e) {}
+  try { await reader.cancel(); } catch (e) {}
+  const res = new Uint8Array(Math.min(total, need));
+  let p = 0;
+  for (const c of chunks) {
+    if (p >= res.length) break;
+    const take = Math.min(c.length, res.length - p);
+    res.set(c.subarray(0, take), p);
+    p += take;
+  }
+  return res;
+}
+
+function interestingStrings(bytes) {
+  const text = new TextDecoder('latin1').decode(bytes);
+  const re = /[\x20-\x7e]{6,}/g;
+  const keys = ['dylib','@rpath','@executable_path','@loader_path','substrate','frida','cydia','jailbreak','/var/jb','trollstore','lansense','method_setImplementation','swizzl','MSHook','fishhook','_dyld','dlopen','dlsym','sysctl','ptrace','UIWindow','UIApplication','NSFileManager','NSProcessInfo','objc_','Warden','warden','LS','overlay'];
+  const seen = new Set();
+  const outp = [];
+  let m;
+  while ((m = re.exec(text)) && outp.length < 160) {
+    const s = m[0];
+    if (seen.has(s)) continue;
+    if (!keys.some(k => s.includes(k))) continue;
+    seen.add(s);
+    outp.push(s);
+  }
+  return outp;
+}
+
+function parseMachOLoadDylibs(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = dv.getUint32(0, true);
+  if (magic !== 0xfeedfacf) return { error: 'not mach-o 64 (' + hex(magic) + ')' };
+  const ncmds = dv.getUint32(16, true);
+  let off = 32;
+  const libs = [];
+  for (let i = 0; i < ncmds && off + 8 <= bytes.length; i++) {
+    const cmd = dv.getUint32(off, true);
+    const cmdsize = dv.getUint32(off + 4, true);
+    if (cmdsize < 8) break;
+    if (cmd === 0xc || cmd === 0x8000001f || cmd === 0x80000018) { // LOAD_DYLIB, LOAD_WEAK_DYLIB, REEXPORT_DYLIB
+      const nameOff = dv.getUint32(off + 8, true);
+      let s = '';
+      for (let p = off + nameOff; p < off + cmdsize && bytes[p]; p++) s += String.fromCharCode(bytes[p]);
+      libs.push(s);
+    }
+    off += cmdsize;
+  }
+  return { libs };
+}
+
+async function getEntryData(file, e, maxBytes) {
+  const lh = await readSlice(file, e.localOff, e.localOff + 30);
+  const nameLen = u16(lh, 26);
+  const extraLen = u16(lh, 28);
+  const dataStart = e.localOff + 30 + nameLen + extraLen;
+  const avail = Math.min(e.compSize, maxBytes || e.compSize);
+  const raw = await readSlice(file, dataStart, dataStart + avail);
+  if (e.method === 0) return raw;
+  if (e.method === 8) {
+    if (maxBytes && maxBytes < e.uncompSize) return await inflateHead(raw, maxBytes);
+    return await inflateRaw(raw);
+  }
+  return null;
+}
+
+document.getElementById('f').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  out.textContent = 'файл: ' + file.name + '\nsize: ' + file.size + ' байт';
+  try {
+    // 1. EOCD
+    const tailLen = Math.min(file.size, 66000);
+    const tail = await readSlice(file, file.size - tailLen, file.size);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 0x05 && tail[i + 3] === 0x06) { eocd = i; break; }
+    }
+    if (eocd < 0) { log('EOCD не найден'); return; }
+    let total = u16(tail, eocd + 10);
+    let cdSize = u32(tail, eocd + 12);
+    let cdOff = u32(tail, eocd + 16);
+    if ((total === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) && eocd >= 20) {
+      const loc = eocd - 20;
+      if (u32(tail, loc) === 0x07064b50) {
+        const z64Off = u64(tail, loc + 8);
+        const z64 = await readSlice(file, z64Off, z64Off + 56);
+        if (u32(z64, 0) === 0x06064b50) {
+          total = u64(z64, 32);
+          cdSize = u64(z64, 40);
+          cdOff = u64(z64, 48);
+        }
+      }
+    }
+    log('entries: ' + total + '  cdOff: ' + cdOff + '  cdSize: ' + cdSize);
+    if (cdSize > 64 * 1024 * 1024) { log('central dir слишком большой'); return; }
+    const cd = await readSlice(file, cdOff, cdOff + cdSize);
+    const entries = [];
+    let p = 0;
+    while (p + 46 <= cd.length && entries.length < 200000) {
+      if (u32(cd, p) !== 0x02014b50) break;
+      const method = u16(cd, p + 10);
+      const compSize = u32(cd, p + 20);
+      const uncompSize = u32(cd, p + 24);
+      const nameLen = u16(cd, p + 28);
+      const extraLen = u16(cd, p + 30);
+      const comLen = u16(cd, p + 32);
+      const localOff = u32(cd, p + 42);
+      const name = utf8(cd.subarray(p + 46, p + 46 + nameLen));
+      entries.push({ name, method, compSize, uncompSize, localOff });
+      p += 46 + nameLen + extraLen + comLen;
+    }
+    log('parsed entries: ' + entries.length);
+
+    // Zip64 extra field for entries with 0xffffffff sizes/offsets is rare here.
+    const fw = entries.filter(e => /\/Frameworks\//i.test(e.name));
+    const dylibs = entries.filter(e => /\.dylib$/i.test(e.name));
+    const appRoot = entries.filter(e => /^Payload\/[^/]+\/$/i.test(e.name) || /^Payload\/[^/]+\/[^/]+$/i.test(e.name));
+    log('\n=== Frameworks entries (' + fw.length + ') ===');
+    for (const e of fw.slice(0, 120)) log('  ' + e.name + '  (' + e.uncompSize + ' b, m' + e.method + ')');
+    log('\n=== all .dylib entries (' + dylibs.length + ') ===');
+    for (const e of dylibs.slice(0, 80)) log('  ' + e.name + '  (' + e.uncompSize + ' b)');
+    log('\n=== Payload app root entries (' + appRoot.length + ') ===');
+    for (const e of appRoot.slice(0, 60)) log('  ' + e.name + '  (' + e.uncompSize + ' b)');
+
+    // 2. inspect small dylibs outside UnityFramework
+    const suspects = dylibs.filter(e => !/UnityFramework/i.test(e.name) && e.uncompSize < 20 * 1024 * 1024);
+    for (const e of suspects.slice(0, 4)) {
+      log('\n=== dylib: ' + e.name + ' ===');
+      const data = await getEntryData(file, e, 0);
+      if (!data) { log('  (cannot extract)'); continue; }
+      log('  extracted: ' + data.length + ' bytes');
+      const strs = interestingStrings(data);
+      for (const s of strs) log('  str: ' + s);
+      const mo = parseMachOLoadDylibs(data);
+      if (mo.libs) { log('  load_dylibs:'); for (const l of mo.libs) log('    ' + l); }
+      else if (mo.error) log('  macho: ' + mo.error);
+    }
+
+    // 3. inspect the injected binary: main executable + UnityFramework
+    const targets = entries.filter(e => /^Payload\/[^/]+\/[^/]+$/i.test(e.name) && e.uncompSize > 20 * 1024 * 1024)
+      .concat(entries.filter(e => /UnityFramework\.framework\/UnityFramework$/i.test(e.name)));
+    for (const e of targets.slice(0, 3)) {
+      log('\n=== binary header: ' + e.name + ' (uncomp ' + e.uncompSize + ') ===');
+      const head = await getEntryData(file, e, 262144);
+      if (!head) { log('  (cannot extract head)'); continue; }
+      const mo = parseMachOLoadDylibs(head);
+      if (mo.libs) { log('  load_dylibs (' + mo.libs.length + '):'); for (const l of mo.libs) log('    ' + l); }
+      else if (mo.error) log('  macho: ' + mo.error);
+      const strs = interestingStrings(head);
+      for (const s of strs.slice(0, 40)) log('  str: ' + s);
+    }
+
+    // 4. look for any non-Apple looking entries anywhere
+    const odd = entries.filter(e => /(cheat|mod|menu|overlay|tweak|dclient|lansense|inject|hook)/i.test(e.name) && !/\/Data\//.test(e.name));
+    log('\n=== suspicious names (' + odd.length + ') ===');
+    for (const e of odd.slice(0, 80)) log('  ' + e.name + '  (' + e.uncompSize + ' b)');
+
+    log('\n=== DONE ===');
+  } catch (err) {
+    log('ERROR: ' + (err && err.stack ? err.stack : err));
+  }
+});
+</script>
 </body>
 </html>

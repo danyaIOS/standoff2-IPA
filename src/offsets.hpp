@@ -11,6 +11,12 @@ namespace offsets {
 
 // Namespaces searched for gameplay classes (Standoff 2 1.2.0).
 inline const char* kClassNamespaces[] = {
+    "Axlebolt.Standoff.Gameplay.Player",
+    "Axlebolt.Standoff.Gameplay.Features.PlayerAnimation",
+    "Axlebolt.Standoff.Gameplay.Features",
+    "Axlebolt.Standoff.Gameplay",
+    "Axlebolt.Standoff.UI.HUD.MVP.GameStatistics",
+    "Axlebolt.Standoff.UI.HUD",
     "Axlebolt.Standoff.Player",
     "Axlebolt.Standoff.Inventory",
     "Axlebolt.Standoff.Inventory.Gun",
@@ -27,11 +33,12 @@ inline const char* kClassNamespaces[] = {
     nullptr
 };
 
-// Gameplay classes.
+// Gameplay classes (names from Standoff 2 1.2.0 runtime metadata).
+inline const char* kPlayerClasses[]        = { "PlayerBindings", "PlayerController", nullptr };
 inline const char* kPlayerClass             = "PlayerController";
 inline const char* kBipedClass              = "BipedMap";
-inline const char* kCharacterViewClass      = "PlayerCharacterView";
-inline const char* kPlayerManagerClass      = "PlayerManager";
+inline const char* kCharacterViewClass      = "PlayerAnimationData";
+inline const char* kPlayerManagerClass      = "PlayerStatisticData";
 inline const char* kRecoilClass             = "RecoilControl";
 inline const char* kWeaponControllerClass   = "WeaponController";
 inline const char* kCameraZoomerClass       = "CameraScopeZoomer";

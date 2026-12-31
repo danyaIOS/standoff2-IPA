@@ -421,7 +421,10 @@ static void dc_attachTouchMonitors(void) {
 
     static unsigned frame = 0;
     frame++;
-    if ((frame % 15u) == 0u) dc_attachTouchMonitors();
+    if ((frame % 15u) == 0u) {
+        dc_attachTouchMonitors();
+        antiban::tick();
+    }
     if ((frame % 30u) == 0u) {
         key::tick();
         if (!key::active() && !menu::lockVisible()) menu::showLock(nullptr);
