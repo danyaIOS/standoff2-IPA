@@ -3,8 +3,10 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <mach-o/dyld.h>
 #include <time.h>
 #include <string>
+#include <string.h>
 
 // ---------------------------------------------------------------------------
 // dclient menu: draggable 4:3 liquid-glass panel in a black / grey scheme.
@@ -352,6 +354,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) NSMutableArray<void (^)(void)>* syncs;
 @property (nonatomic, strong) UILabel* statusLabel;
 @property (nonatomic, strong) UILabel* summaryLabel;
+@property (nonatomic, strong) UILabel* antiBanLabel;
 @property (nonatomic, strong) UILabel* batteryValue;
 @property (nonatomic, strong) UILabel* keyValue;
 @property (nonatomic, strong) UILabel* deviceIdValue;
@@ -812,6 +815,12 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     [self addCard:[self sectionCard:OBFNS("Status")] to:pg right:NO h:16.0f];
     [self addCard:[self statusCard] to:pg right:NO h:110.0f];
+
+    UIView* ab = [self valueCard:OBFNS("Anti-Ban diagnostics") value:OBFNS("...")];
+    self.antiBanLabel = (UILabel*)[ab viewWithTag:6];
+    self.antiBanLabel.numberOfLines = 2;
+    self.antiBanLabel.minimumScaleFactor = 0.5f;
+    [self addCard:ab to:pg right:NO h:58.0f];
 
     [self addCard:[self sectionCard:OBFNS("About")] to:pg right:YES h:16.0f];
     [self addCard:[self infoCard:OBFNS("dclient · Standoff 2 1.2.0\n\nMenu: double tap with three fingers\nClose: X in the header\nMove: drag the header anywhere")]
@@ -1694,6 +1703,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 - (void)refreshDevice {
+    if (self.antiBanLabel) {
+        const char* st = antiban::status();
+        const uint32_t imgs = _dyld_image_count();
+        const char* reason = strcmp(st, "hidden") == 0
+            ? "clean: Warden sees no extra dylib"
+            : "Warden sees the dclient dylib (ban risk)";
+        self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%s",
+                                  st, imgs, reason];
+    }
     // Battery
     UIDevice* dev = [UIDevice currentDevice];
     if (!dev.batteryMonitoringEnabled) dev.batteryMonitoringEnabled = YES;

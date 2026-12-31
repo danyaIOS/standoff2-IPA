@@ -7,6 +7,7 @@
 #import <dlfcn.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
 
 extern "C" kern_return_t vm_protect(vm_map_t target_task, vm_address_t address,
                                     vm_size_t size, boolean_t set_maximum,
@@ -15,35 +16,53 @@ extern "C" kern_return_t vm_protect(vm_map_t target_task, vm_address_t address,
 // ---------------------------------------------------------------------------
 // dclient stealth layer (Standoff 2, iOS 15 .. 27.4), lansense-style.
 //
-// Passive only: no libc/dyld hooks and no ObjC method swizzles, so every
-// Foundation / UIKit / dyld call in the game behaves exactly as in an
-// untouched build. Active steps are limited to our own traces:
-//
-//  1. The Mach-O load command that loads us (LC_LOAD_DYLIB inside
-//     UnityFramework) and our own LC_ID_DYLIB are rewritten in memory to a
-//     plain system-looking path, so reading the loaded headers no longer
-//     shows "dclient.dylib".
-//  2. Our entry is taken out of dyld_all_image_infos, so _dyld_image_count /
-//     _dyld_get_image_name report the same number of loaded libraries as an
-//     unmodified game (Warden fingerprints "dylib count"). The frame ticker
-//     re-applies this if dyld rebuilds the list after a dlopen.
-//
-// Everything else is passive: XOR-encoded strings (obf.hpp), stripped local
-// symbols, no logs / files / network, and all cheat features off by default.
+// No libc/dyld hooks and no ObjC swizzles. Active steps are limited to our own
+// traces:
+//  1. Rewrite the Mach-O load command that points to dclient.dylib (inside
+//     UnityFramework) and our LC_ID_DYLIB in memory to a system-looking path.
+//  2. Remove our entry from dyld_all_image_infos so Warden's "dylib count"
+//     fingerprint sees the same number of libraries as a clean game.
+//     dyld_all_image_infos is located without dlsym: by walking libdyld's
+//     export trie, with a memory scan of libdyld's data segments as fallback.
+// The frame ticker re-applies both checks.
 // ---------------------------------------------------------------------------
 
 namespace {
 
 const char* const kFakeSelfPath = "/usr/lib/libAccessibility.dylib";
 
-void writeCodeMemory(void* dst, const void* src, size_t len) {
-    if (!dst || !src || len == 0) return;
+uintptr_t gSelfHeader = 0;
+bool gScrubbed = false;
+
+struct dyld_all_image_infos* gAllImages = nullptr;
+struct dyld_image_info* gInfoArray = nullptr;
+uint32_t* gInfoCount = nullptr;
+const char* gLocateMethod = "none";
+
+bool readMem(uintptr_t addr, void* out, size_t len) {
+    if (addr < 0x10000ULL || !out || len == 0) return false;
+    vm_size_t got = 0;
+    kern_return_t kr = vm_read_overwrite(mach_task_self(), (mach_vm_address_t)addr,
+                                         (mach_vm_size_t)len, (mach_vm_address_t)out, &got);
+    return kr == KERN_SUCCESS && got == len;
+}
+
+void makeWritable(void* dst, size_t len) {
+    if (!dst || len == 0) return;
     const uintptr_t page = 0x3FFF;
     uintptr_t start = (uintptr_t)dst & ~page;
     uintptr_t end = ((uintptr_t)dst + len + page) & ~page;
     vm_protect(mach_task_self(), (vm_address_t)start, (vm_size_t)(end - start), false,
                VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+}
+
+void writeCodeMemory(void* dst, const void* src, size_t len) {
+    if (!dst || !src || len == 0) return;
+    makeWritable(dst, len);
     memcpy(dst, src, len);
+    const uintptr_t page = 0x3FFF;
+    uintptr_t start = (uintptr_t)dst & ~page;
+    uintptr_t end = ((uintptr_t)dst + len + page) & ~page;
     vm_protect(mach_task_self(), (vm_address_t)start, (vm_size_t)(end - start), false,
                VM_PROT_READ | VM_PROT_EXECUTE);
 }
@@ -79,36 +98,298 @@ void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const
     }
 }
 
-uintptr_t gSelfHeader = 0;
+// ---- export trie of libdyld -----------------------------------------------
 
-const struct dyld_all_image_infos* allImageInfos() {
-    typedef const struct dyld_all_image_infos* (*GetAII)(void);
-    static GetAII fn = nullptr;
-    static const void* dataSym = nullptr;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        void* handles[4] = { RTLD_DEFAULT, nullptr, nullptr, nullptr };
-        int nh = 1;
-        void* h1 = dlopen("/usr/lib/system/libdyld.dylib", RTLD_LAZY);
-        if (h1) handles[nh++] = h1;
-        void* h2 = dlopen("/usr/lib/libdyld.dylib", RTLD_LAZY);
-        if (h2) handles[nh++] = h2;
-        for (int i = 0; i < nh && !fn; i++) {
-            fn = (GetAII)dlsym(handles[i], "_dyld_get_all_image_infos");
-            if (!fn) fn = (GetAII)dlsym(handles[i], "__dyld_get_all_image_infos");
+uint64_t readUleb(const uint8_t* p, size_t size, size_t& pos) {
+    uint64_t r = 0;
+    int bit = 0;
+    while (pos < size) {
+        uint8_t b = p[pos++];
+        r |= (uint64_t)(b & 0x7F) << bit;
+        if ((b & 0x80) == 0) break;
+        bit += 7;
+        if (bit > 63) break;
+    }
+    return r;
+}
+
+bool trieFind(const uint8_t* p, size_t size, size_t node, const char* want,
+              uint64_t& addrOut, uint64_t& flagsOut, int depth) {
+    if (!p || node >= size || depth > 96) return false;
+    size_t pos = node;
+    const uint64_t termSize = readUleb(p, size, pos);
+    if (termSize != 0) {
+        const size_t termStart = pos;
+        const uint64_t flags = readUleb(p, size, pos);
+        uint64_t addr = 0;
+        if (flags & 0x08 /* reexport */) {
+            // skip: ordinal + importName
+            readUleb(p, size, pos);
+            while (pos < size && p[pos]) pos++;
+            if (pos < size) pos++;
+        } else {
+            addr = readUleb(p, size, pos);
         }
-        if (!fn) {
-            for (int i = 0; i < nh && !dataSym; i++) {
-                dataSym = dlsym(handles[i], "_dyld_all_image_infos");
-                if (!dataSym) dataSym = dlsym(handles[i], "__dyld_all_image_infos");
-                if (!dataSym) dataSym = dlsym(handles[i], "dyld_all_image_infos");
+        (void)termStart;
+        if (strcmp(want, "") == 0) {
+            addrOut = addr;
+            flagsOut = flags;
+            return true;
+        }
+        pos = termStart + (size_t)termSize;
+    }
+    if (pos >= size) return false;
+    const uint8_t childCount = p[pos++];
+    for (uint8_t c = 0; c < childCount; c++) {
+        if (pos >= size) return false;
+        char edge[256];
+        size_t el = 0;
+        while (pos < size && p[pos] && el + 1 < sizeof(edge)) edge[el++] = (char)p[pos++];
+        edge[el] = 0;
+        if (pos < size) pos++; // skip terminator
+        const uint64_t child = readUleb(p, size, pos);
+        char next[512];
+        snprintf(next, sizeof(next), "%s%s", want, edge);
+        if (trieFind(p, size, (size_t)child, next, addrOut, flagsOut, depth + 1)) return true;
+        // also try matching child prefix directly against full path: handled by recursion with want prefix
+    }
+    return false;
+}
+
+// Trie lookup by full path: walk guided by the symbol name.
+bool trieLookup(const uint8_t* p, size_t size, const char* symbol, uint64_t& addrOut, uint64_t& flagsOut) {
+    size_t pos = 0;
+    size_t node = 0;
+    size_t slen = strlen(symbol);
+    size_t si = 0;
+    for (int guard = 0; guard < 200; guard++) {
+        if (node >= size) return false;
+        pos = node;
+        const uint64_t termSize = readUleb(p, size, pos);
+        if (termSize != 0) {
+            const size_t termStart = pos;
+            if (si == slen) {
+                const uint64_t flags = readUleb(p, size, pos);
+                if (!(flags & 0x08)) {
+                    addrOut = readUleb(p, size, pos);
+                } else {
+                    addrOut = 0;
+                }
+                flagsOut = flags;
+                return true;
+            }
+            pos = termStart + (size_t)termSize;
+        }
+        if (pos >= size) return false;
+        const uint8_t childCount = p[pos++];
+        bool moved = false;
+        for (uint8_t c = 0; c < childCount; c++) {
+            if (pos >= size) return false;
+            char edge[256];
+            size_t el = 0;
+            while (pos < size && p[pos] && el + 1 < sizeof(edge)) edge[el++] = (char)p[pos++];
+            edge[el] = 0;
+            if (pos < size) pos++;
+            const uint64_t child = readUleb(p, size, pos);
+            const size_t match = strlen(edge);
+            if (si + match <= slen && strncmp(symbol + si, edge, match) == 0) {
+                si += match;
+                node = (size_t)child;
+                moved = true;
+                break;
+            }
+        }
+        if (!moved) return false;
+    }
+    return false;
+}
+
+// ---- locating dyld_all_image_infos ----------------------------------------
+
+void locateByTrie(uint32_t dyldIdx) {
+    const struct mach_header_64* hdr =
+        (const struct mach_header_64*)_dyld_get_image_header(dyldIdx);
+    if (!hdr || hdr->magic != MH_MAGIC_64) return;
+    const intptr_t slide = _dyld_get_image_vmaddr_slide(dyldIdx);
+
+    uint64_t textVmaddr = 0;
+    const struct segment_command_64* linkedit = nullptr;
+    uint32_t expOff = 0, expSize = 0;
+    uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+    for (uint32_t i = 0; i < hdr->ncmds; i++) {
+        const struct load_command* lc = (const struct load_command*)cur;
+        if (!lc || lc->cmdsize < 8) break;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+            if (strncmp(seg->segname, "__TEXT", 16) == 0) textVmaddr = seg->vmaddr;
+            if (strncmp(seg->segname, "__LINKEDIT", 16) == 0) linkedit = seg;
+        } else if (lc->cmd == LC_DYLD_EXPORTS_TRIE) {
+            const struct linkedit_data_command* e = (const struct linkedit_data_command*)lc;
+            expOff = e->dataoff;
+            expSize = e->datasize;
+        } else if (lc->cmd == LC_DYLD_INFO_ONLY || lc->cmd == LC_DYLD_INFO) {
+            const struct dyld_info_command* d = (const struct dyld_info_command*)lc;
+            if (!expSize) { expOff = d->export_off; expSize = d->export_size; }
+        }
+        cur += lc->cmdsize;
+    }
+    if (!linkedit || !expSize) return;
+    const uintptr_t baseDelta = (uintptr_t)hdr - textVmaddr;
+    const uintptr_t linkeditAddr = baseDelta + linkedit->vmaddr;
+    const uintptr_t trieAddr = linkeditAddr + (expOff - linkedit->fileoff);
+    const uint8_t* trie = (const uint8_t*)trieAddr;
+
+    static const char* kNames[] = {
+        "_dyld_get_all_image_infos", "__dyld_get_all_image_infos",
+        "_dyld_all_image_infos", "__dyld_all_image_infos", "dyld_all_image_infos",
+    };
+    for (const char* name : kNames) {
+        uint64_t off = 0, flags = 0;
+        if (!trieLookup(trie, expSize, name, off, flags)) continue;
+        if (flags & 0x08) continue;
+        const uintptr_t addr = baseDelta + off;
+        (void)slide;
+        if (strstr(name, "get_all_image_infos")) {
+            typedef const struct dyld_all_image_infos* (*Fn)(void);
+            Fn fn = (Fn)addr;
+            const struct dyld_all_image_infos* ai = fn();
+            if (ai && ai->infoArray && ai->infoArrayCount > 4) {
+                gAllImages = const_cast<struct dyld_all_image_infos*>(ai);
+                gInfoArray = const_cast<struct dyld_image_info*>(ai->infoArray);
+                gInfoCount = &gAllImages->infoArrayCount;
+                gLocateMethod = "trie-fn";
+                return;
+            }
+        } else {
+            // data symbol: value at addr is the struct itself, or a pointer to it
+            struct dyld_all_image_infos tmp;
+            if (readMem(addr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
+                gAllImages = (struct dyld_all_image_infos*)addr;
+                gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+                gInfoCount = &gAllImages->infoArrayCount;
+                gLocateMethod = "trie-data";
+                return;
+            }
+            uintptr_t ptr = 0;
+            if (readMem(addr, &ptr, sizeof(ptr)) && ptr > 0x10000) {
+                if (readMem(ptr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
+                    gAllImages = (struct dyld_all_image_infos*)ptr;
+                    gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+                    gInfoCount = &gAllImages->infoArrayCount;
+                    gLocateMethod = "trie-ptr";
+                    return;
+                }
             }
         }
     }
-    if (fn) return fn();
-    if (dataSym) return (const struct dyld_all_image_infos*)dataSym;
-    return nullptr;
+}
+
+void locateByScan(uint32_t dyldIdx) {
+    const struct mach_header_64* hdr =
+        (const struct mach_header_64*)_dyld_get_image_header(dyldIdx);
+    if (!hdr || hdr->magic != MH_MAGIC_64) return;
+    const uint32_t nImgs = _dyld_image_count();
+    if (nImgs < 4) return;
+    const uintptr_t mainHdr = (uintptr_t)_dyld_get_image_header(0);
+    const uintptr_t hdr1 = (uintptr_t)_dyld_get_image_header(1);
+    uint64_t textVmaddr = 0;
+    uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+    for (uint32_t i = 0; i < hdr->ncmds; i++) {
+        const struct load_command* lc = (const struct load_command*)cur;
+        if (!lc || lc->cmdsize < 8) break;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+            if (strncmp(seg->segname, "__TEXT", 16) == 0) textVmaddr = seg->vmaddr;
+        }
+        cur += lc->cmdsize;
+    }
+    const uintptr_t baseDelta = (uintptr_t)hdr - textVmaddr;
+
+    // Pass 1: find the infoArray (a pointer to an array starting with mainHdr).
+    uintptr_t arrAddr = 0;
+    // Pass 2: find the struct holding (version, count, infoArray).
+    for (int pass = 0; pass < 2 && !gAllImages; pass++) {
+        cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+        for (uint32_t i = 0; i < hdr->ncmds && !gAllImages; i++) {
+            const struct load_command* lc = (const struct load_command*)cur;
+            if (!lc || lc->cmdsize < 8) break;
+            if (lc->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+                if (strncmp(seg->segname, "__DATA", 6) == 0) {
+                    const uintptr_t segBase = baseDelta + seg->vmaddr;
+                    const size_t segSize = (size_t)seg->vmsize;
+                    if (segSize > 0 && segSize < 64 * 1024 * 1024) {
+                        for (uintptr_t off = 0; off + 8 <= segSize; off += 8) {
+                            uintptr_t v = 0;
+                            if (!readMem(segBase + off, &v, sizeof(v))) break;
+                            if (pass == 0) {
+                                if (v < 0x10000) continue;
+                                uintptr_t e0 = 0, e1 = 0;
+                                if (!readMem(v, &e0, sizeof(e0))) continue;
+                                if (e0 != mainHdr) continue;
+                                if (!readMem(v + 16, &e1, sizeof(e1))) continue;
+                                if (e1 != hdr1) continue;
+                                arrAddr = v;
+                                break;
+                            } else {
+                                if (!arrAddr) return;
+                                uint32_t cnt = 0;
+                                uintptr_t arr = 0;
+                                if (!readMem(segBase + off + 4, &cnt, sizeof(cnt))) break;
+                                if (!readMem(segBase + off + 8, &arr, sizeof(arr))) break;
+                                if (arr != arrAddr || cnt != nImgs) continue;
+                                uint32_t ver = 0;
+                                readMem(segBase + off, &ver, sizeof(ver));
+                                if (ver < 1 || ver > 100) continue;
+                                gAllImages = (struct dyld_all_image_infos*)(segBase + off);
+                                gInfoArray = (struct dyld_image_info*)arrAddr;
+                                gInfoCount = &gAllImages->infoArrayCount;
+                                gLocateMethod = "scan";
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            cur += lc->cmdsize;
+        }
+    }
+}
+
+void locateDyldInfo() {
+    if (gAllImages) return;
+    const uint32_t n = _dyld_image_count();
+    uint32_t dyldIdx = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const char* nm = _dyld_get_image_name(i);
+        if (nm && strstr(nm, "libdyld")) { dyldIdx = i; break; }
+    }
+    if (dyldIdx == 0) return;
+    locateByTrie(dyldIdx);
+    if (!gAllImages) locateByScan(dyldIdx);
+}
+
+void hideOwnImage() {
+    if (!gSelfHeader) {
+        Dl_info info;
+        if (!dladdr((void*)&hideOwnImage, &info) || !info.dli_fbase) return;
+        gSelfHeader = (uintptr_t)info.dli_fbase;
+    }
+    if (!gAllImages) locateDyldInfo();
+    if (!gAllImages) return;
+    gInfoArray = const_cast<struct dyld_image_info*>(gAllImages->infoArray);
+    gInfoCount = &gAllImages->infoArrayCount;
+    if (!gInfoArray || !gInfoCount) return;
+    const uint32_t n = *gInfoCount;
+    if (n == 0) return;
+    for (uint32_t i = 0; i < n; i++) {
+        if ((uintptr_t)gInfoArray[i].imageLoadAddress != gSelfHeader) continue;
+        makeWritable(gInfoArray, (size_t)n * sizeof(struct dyld_image_info));
+        for (uint32_t j = i + 1; j < n; j++) gInfoArray[j - 1] = gInfoArray[j];
+        makeWritable(gInfoCount, sizeof(uint32_t));
+        *gInfoCount = n - 1;
+        break;
+    }
 }
 
 bool imageHiddenNow() {
@@ -120,16 +401,12 @@ bool imageHiddenNow() {
     return true;
 }
 
-bool gScrubbed = false;
-
 void scrubHeaders() {
     if (gScrubbed) return;
     Dl_info info;
     if (!dladdr((void*)&scrubHeaders, &info) || !info.dli_fbase) return;
     gSelfHeader = (uintptr_t)info.dli_fbase;
-    // Our own LC_ID_DYLIB.
     scrubMachoPaths((const struct mach_header_64*)gSelfHeader, "dclient", kFakeSelfPath);
-    // The LC_LOAD_DYLIB command that loads us lives in UnityFramework.
     const uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
         const char* nm = _dyld_get_image_name(i);
@@ -142,26 +419,6 @@ void scrubHeaders() {
         break;
     }
     gScrubbed = true;
-}
-
-void hideOwnImage() {
-    if (!gSelfHeader) {
-        Dl_info info;
-        if (!dladdr((void*)&hideOwnImage, &info) || !info.dli_fbase) return;
-        gSelfHeader = (uintptr_t)info.dli_fbase;
-    }
-    struct dyld_all_image_infos* ai =
-        const_cast<struct dyld_all_image_infos*>(allImageInfos());
-    if (!ai || !ai->infoArray) return;
-    const uint32_t n = ai->infoArrayCount;
-    if (n == 0) return;
-    struct dyld_image_info* arr = const_cast<struct dyld_image_info*>(ai->infoArray);
-    for (uint32_t i = 0; i < n; i++) {
-        if ((uintptr_t)arr[i].imageLoadAddress != gSelfHeader) continue;
-        for (uint32_t j = i + 1; j < n; j++) arr[j - 1] = arr[j];
-        ai->infoArrayCount = n - 1;
-        break;
-    }
 }
 
 } // namespace
@@ -179,7 +436,9 @@ void tick() {
 }
 
 const char* status() {
-    return imageHiddenNow() ? "hidden" : "visible";
+    if (imageHiddenNow()) return "hidden";
+    if (gAllImages) return "visible";
+    return "visible(no ptr)";
 }
 
 } // namespace antiban
