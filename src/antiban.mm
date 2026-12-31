@@ -208,6 +208,39 @@ bool trieLookup(const uint8_t* p, size_t size, const char* symbol, uint64_t& add
 
 // ---- locating dyld_all_image_infos ----------------------------------------
 
+bool acceptAllImages(uintptr_t addr) {
+    if (addr < 0x10000) return false;
+    struct dyld_all_image_infos tmp;
+    if (!readMem(addr, &tmp, sizeof(tmp))) return false;
+    if (!tmp.infoArray || tmp.infoArrayCount < 4 || tmp.infoArrayCount > 200000) return false;
+    if (tmp.version == 0 || tmp.version > 200) return false;
+    const uint32_t curCount = _dyld_image_count();
+    if (curCount > 0 && tmp.infoArrayCount != curCount) return false;
+    struct dyld_image_info e0;
+    if (!readMem((uintptr_t)tmp.infoArray, &e0, sizeof(e0))) return false;
+    if (!e0.imageLoadAddress) return false;
+    gAllImages = (struct dyld_all_image_infos*)addr;
+    gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+    gInfoCount = &gAllImages->infoArrayCount;
+    return true;
+}
+
+bool addressInImage(const struct mach_header_64* hdr, intptr_t slide, uintptr_t addr) {
+    if (!hdr || hdr->magic != MH_MAGIC_64) return false;
+    uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+    for (uint32_t i = 0; i < hdr->ncmds; i++) {
+        const struct load_command* lc = (const struct load_command*)cur;
+        if (!lc || lc->cmdsize < 8) break;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+            const uintptr_t base = (uintptr_t)(seg->vmaddr + slide);
+            if (addr >= base && addr < base + seg->vmsize) return true;
+        }
+        cur += lc->cmdsize;
+    }
+    return false;
+}
+
 void locateByTrie(uint32_t dyldIdx) {
     const struct mach_header_64* hdr =
         (const struct mach_header_64*)_dyld_get_image_header(dyldIdx);
@@ -249,26 +282,29 @@ void locateByTrie(uint32_t dyldIdx) {
         if (!trieLookup(trie, expSize, name, off, flags)) continue;
         if (flags & 0x08) continue;
         const uintptr_t addr = (uintptr_t)hdr + off;
-        (void)slide;
-        (void)textVmaddr;
-        // data symbol: struct itself, or a pointer to it
-        struct dyld_all_image_infos tmp;
-        if (readMem(addr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
-            gAllImages = (struct dyld_all_image_infos*)addr;
-            gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
-            gInfoCount = &gAllImages->infoArrayCount;
-            gLocateMethod = "trie-data";
+        if (acceptAllImages(addr)) { gLocateMethod = "trie-data"; return; }
+        uintptr_t ptr = 0;
+        if (readMem(addr, &ptr, sizeof(ptr)) && acceptAllImages(ptr)) {
+            gLocateMethod = "trie-ptr";
             return;
         }
-        uintptr_t ptr = 0;
-        if (readMem(addr, &ptr, sizeof(ptr)) && ptr > 0x10000) {
-            if (readMem(ptr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
-                gAllImages = (struct dyld_all_image_infos*)ptr;
-                gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
-                gInfoCount = &gAllImages->infoArrayCount;
-                gLocateMethod = "trie-ptr";
-                return;
-            }
+    }
+
+    static const char* kFnNames[] = {
+        "_dyld_get_all_image_infos", "__dyld_get_all_image_infos",
+        "dyld_get_all_image_infos", nullptr,
+    };
+    for (int i = 0; kFnNames[i]; i++) {
+        uint64_t off = 0, flags = 0;
+        if (!trieLookup(trie, expSize, kFnNames[i], off, flags)) continue;
+        if (flags & 0x08) continue;
+        const uintptr_t addr = (uintptr_t)hdr + off;
+        if (!addressInImage(hdr, slide, addr)) continue;
+        typedef const struct dyld_all_image_infos* (*Fn)(void);
+        const struct dyld_all_image_infos* a = ((Fn)addr)();
+        if (a && acceptAllImages((uintptr_t)a)) {
+            gLocateMethod = "trie-fn";
+            return;
         }
     }
 }
@@ -374,18 +410,29 @@ void tryDlsymLocate() {
     void* h2 = dlopen("/usr/lib/libdyld.dylib", RTLD_LAZY);
     if (h2) handles[nh++] = h2;
     for (int i = 0; i < nh && !gAllImages; i++) {
+        typedef const struct dyld_all_image_infos* (*Fn)(void);
+        const char* fnames[] = { "_dyld_get_all_image_infos", "__dyld_get_all_image_infos",
+                                 "dyld_get_all_image_infos" };
+        for (const char* n : fnames) {
+            Fn fn = (Fn)dlsym(handles[i], n);
+            if (!fn) continue;
+            const struct dyld_all_image_infos* ai = fn();
+            if (ai && acceptAllImages((uintptr_t)ai)) {
+                gLocateMethod = "dlsym-fn";
+                return;
+            }
+        }
         const char* dnames[] = { "_dyld_all_image_infos", "__dyld_all_image_infos",
                                  "dyld_all_image_infos" };
         for (const char* n : dnames) {
             const void* p = dlsym(handles[i], n);
             if (!p) continue;
-            if (validateAllImagesStruct((uintptr_t)p, mainHdr, hdr1)) {
+            if (acceptAllImages((uintptr_t)p)) {
                 gLocateMethod = "dlsym-data";
                 return;
             }
             uintptr_t ptr = 0;
-            if (readMem((uintptr_t)p, &ptr, sizeof(ptr)) &&
-                validateAllImagesStruct(ptr, mainHdr, hdr1)) {
+            if (readMem((uintptr_t)p, &ptr, sizeof(ptr)) && acceptAllImages(ptr)) {
                 gLocateMethod = "dlsym-ptr";
                 return;
             }
