@@ -89,6 +89,7 @@ namespace menu {
     void install();
     bool isOpen();
     void openFromTripleTap();
+    void destroyIfClosed();
 }
 namespace dump     { std::string collect(); }
 namespace esp {

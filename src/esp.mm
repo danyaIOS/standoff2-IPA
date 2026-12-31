@@ -291,7 +291,6 @@ static void dc_createOverlay(void) {
     w.hidden = NO;
     gWindow = w;
 
-    menu::install();
     dc_startDisplayLink();
 }
 

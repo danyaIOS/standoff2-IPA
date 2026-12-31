@@ -147,6 +147,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 @implementation DCGlassPanelView {
     CFAbsoluteTime _statusHoldUntil;
+    NSTimer* _timer;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -157,13 +158,18 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         [self buildPanel];
 
         __weak DCGlassPanelView* weakSelf = self;
-        [NSTimer scheduledTimerWithTimeInterval:0.5
-                                        repeats:YES
-                                          block:^(NSTimer* t) {
-                                              [weakSelf refreshStatus];
-                                          }];
+        _timer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                  repeats:YES
+                                                    block:^(NSTimer* t) {
+                                                        [weakSelf refreshStatus];
+                                                    }];
     }
     return self;
+}
+
+- (void)dealloc {
+    [_timer invalidate];
+    _timer = nil;
 }
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
@@ -927,8 +933,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
                          self.panel.transform = CGAffineTransformMakeScale(0.96f, 0.96f);
                      }
                      completion:^(BOOL finished) {
+                         if (self.visible) return;
                          self.panel.hidden = YES;
                          self.panel.transform = CGAffineTransformIdentity;
+                         menu::destroyIfClosed();
                      }];
 }
 
@@ -1015,16 +1023,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @end
 
 static DCGlassPanelView* gMenuView = nil;
+static CGPoint gMenuCenter = {0, 0};
+static bool    gMenuCenterSet = false;
 
 namespace menu {
 
 void install() {
-    if (gMenuView) return;
-    UIView* root = esp::rootView();
-    if (!root) return;
-    gMenuView = [[DCGlassPanelView alloc] initWithFrame:root.bounds];
-    gMenuView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:gMenuView];
+    // The panel itself is built lazily on the first triple tap and torn down
+    // when closed, so its labels ("Rage Mode", "Silent Aim", ...) are not
+    // sitting in memory while the anti-cheat fingerprints the session.
 }
 
 bool isOpen() {
@@ -1033,9 +1040,29 @@ bool isOpen() {
 
 void openFromTripleTap() {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gMenuView) return;
+        if (!gMenuView) {
+            UIView* root = esp::rootView();
+            if (!root) return;
+            gMenuView = [[DCGlassPanelView alloc] initWithFrame:root.bounds];
+            gMenuView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            if (gMenuCenterSet) {
+                gMenuView.hasCustomCenter = YES;
+                gMenuView.customCenter = gMenuCenter;
+            }
+            [root addSubview:gMenuView];
+        }
         [gMenuView showPanel];
     });
+}
+
+void destroyIfClosed() {
+    if (!gMenuView || gMenuView.visible) return;
+    if (gMenuView.hasCustomCenter) {
+        gMenuCenter = gMenuView.customCenter;
+        gMenuCenterSet = true;
+    }
+    [gMenuView removeFromSuperview];
+    gMenuView = nil;
 }
 
 } // namespace menu
