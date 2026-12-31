@@ -33,20 +33,42 @@ jobs:
           set -euo pipefail
           mkdir -p cache
           rm -f cache/source.ipa
+          is_zip() { [ -s "$1" ] && [ "$(od -An -tx1 -N2 "$1" | tr -d ' \r\n')" = "504b" ]; }
           if [ -s .ipa_url ]; then
             URL="$(tr -d '\r\n' < .ipa_url)"
-            UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-            echo "Downloading source IPA from .ipa_url"
-            if ! curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$URL"; then
-              echo "quick download failed; response preview:"
-              head -c 600 cache/source.ipa 2>/dev/null || true
-              echo
-              rm -f cache/source.ipa
+            LEFT=600
+            STAMP="$(printf '%s' "$URL" | sed -n 's/.*X-Amz-Date=\([0-9]*T[0-9]*Z\).*/\1/p')"
+            EXPIRES="$(printf '%s' "$URL" | sed -n 's/.*X-Amz-Expires=\([0-9]*\).*/\1/p')"
+            if [ -n "$STAMP" ]; then
+              EPOCH="$(date -j -u -f '%Y%m%dT%H%M%SZ' "$STAMP" +%s 2>/dev/null || true)"
+              if [ -n "$EPOCH" ]; then
+                LEFT=$((EPOCH + ${EXPIRES:-300} - $(date -u +%s)))
+              fi
             fi
-            if [ -s cache/source.ipa ]; then
-              ls -lh cache/source.ipa
-              file cache/source.ipa
+            echo ".ipa_url signed URL valid for ${LEFT}s"
+            if [ "$LEFT" -lt 30 ]; then
+              echo "::warning::.ipa_url signed URL is expired; skipping"
+            else
+              UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+              echo "Downloading source IPA from .ipa_url"
+              if curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$URL"; then
+                if ! is_zip cache/source.ipa; then
+                  echo "response was not a zip; preview:"
+                  head -c 600 cache/source.ipa || true
+                  echo
+                  rm -f cache/source.ipa
+                fi
+              else
+                echo "quick download failed; response preview:"
+                head -c 600 cache/source.ipa 2>/dev/null || true
+                echo
+                rm -f cache/source.ipa
+              fi
             fi
+          fi
+          if [ -s cache/source.ipa ]; then
+            ls -lh cache/source.ipa
+            file cache/source.ipa
           fi
 
       - name: Build insert_dylib
@@ -83,26 +105,36 @@ jobs:
             exit 0
           fi
           rm -f cache/source.ipa
+          is_zip() { [ -s "$1" ] && [ "$(od -An -tx1 -N2 "$1" | tr -d ' \r\n')" = "504b" ]; }
           url=""
           if [ -n "${INPUT_URL:-}" ]; then
             url="$INPUT_URL"
           elif [ -n "${VAR_URL:-}" ]; then
             url="$VAR_URL"
-          elif [ -s .ipa_url ]; then
-            url="$(tr -d '\r\n' < .ipa_url)"
-            echo "Using direct URL from .ipa_url"
           else
             url="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --paginate \
-              --jq '.[].assets[] | select(.name | test("\\.ipa$")) | select(.name | test("^(dclient|DanyaCheat)") | not) | .browser_download_url' \
+              --jq '.[].assets[] | select(.name == "Standoff2_1.2.0_source.ipa") | .browser_download_url' \
               | head -n 1 || true)"
+            if [ -n "$url" ]; then
+              echo "Using cached source IPA from release assets"
+            elif [ -s .ipa_url ]; then
+              url="$(tr -d '\r\n' < .ipa_url)"
+              echo "Using direct URL from .ipa_url"
+            fi
           fi
           if [ -n "$url" ]; then
             UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
             echo "Downloading source IPA: $url"
             curl -fL --retry 3 --retry-delay 5 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$url" || rm -f cache/source.ipa
+            if [ -s cache/source.ipa ] && ! is_zip cache/source.ipa; then
+              echo "downloaded file is not a zip; preview:"
+              head -c 600 cache/source.ipa || true
+              echo
+              rm -f cache/source.ipa
+            fi
           fi
           if [ ! -s cache/source.ipa ]; then
-            echo "::warning::No source IPA from input / SOURCE_IPA_URL / release asset; trying decrypt.day via Playwright"
+            echo "::warning::No source IPA from input / SOURCE_IPA_URL / cached release asset / .ipa_url; trying decrypt.day via Playwright"
             python3 -m venv /tmp/pw
             /tmp/pw/bin/pip install --quiet --disable-pip-version-check playwright
             /tmp/pw/bin/playwright install chromium
