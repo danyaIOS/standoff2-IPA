@@ -156,3 +156,18 @@ jobs:
           echo "- IPA: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dclient_Standoff2_1.2.0.ipa" >> "$GITHUB_STEP_SUMMARY"
           echo "- dylib: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dclient.dylib" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice::Release published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+
+      - name: Cache source IPA as release asset
+        if: steps.ipa.outputs.have == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="standoff2-1.2.0-dclient"
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx 'Standoff2_1.2.0_source.ipa'; then
+            cp cache/source.ipa Standoff2_1.2.0_source.ipa
+            gh release upload "$TAG" Standoff2_1.2.0_source.ipa --clobber
+            rm -f Standoff2_1.2.0_source.ipa
+          else
+            echo "Source IPA already cached in the release"
+          fi

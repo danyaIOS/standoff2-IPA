@@ -20,7 +20,6 @@ double nowSec() { return CFAbsoluteTimeGetCurrent(); }
 
 struct Runtime {
     bool resolved = false;
-    bool apiReady = false;
     double lastResolveTry = 0.0;
     double lastCollect = 0.0;
     double lastRecoil = 0.0;
@@ -38,25 +37,24 @@ struct Runtime {
     void* kObject = nullptr;
     void* kComponent = nullptr;
     void* kTransform = nullptr;
-    void* kGameObject = nullptr;
 
-    // type objects for reflection calls
+    // System.Type objects for managed calls
     void* typePlayer = nullptr;
     void* typeBiped = nullptr;
     void* typeRecoil = nullptr;
 
-    // methods (MethodInfo* + native entry)
-    void* miCamMain = nullptr;      void* fnCamMain = nullptr;
-    void* miW2S = nullptr;          void* fnW2S = nullptr;
-    void* miPixW = nullptr;         void* fnPixW = nullptr;
-    void* miPixH = nullptr;         void* fnPixH = nullptr;
-    void* miGetComponent = nullptr; void* fnGetComponent = nullptr;
-    void* miGetTransform = nullptr; void* fnGetTransform = nullptr;
-    void* miGetPos = nullptr;       void* fnGetPos = nullptr;
-    void* miGetRot = nullptr;       void* fnGetRot = nullptr;
-    void* miSetRot = nullptr;       void* fnSetRot = nullptr;
-    void* miFindObjects = nullptr;  void* fnFindObjects = nullptr;
-    void* miFindByType = nullptr;   void* fnFindByType = nullptr;
+    // MethodInfo* (all calls go through il2cpp_runtime_invoke)
+    void* miCamMain = nullptr;
+    void* miW2S = nullptr;
+    void* miPixW = nullptr;
+    void* miPixH = nullptr;
+    void* miGetComponent = nullptr;
+    void* miGetTransform = nullptr;
+    void* miGetPos = nullptr;
+    void* miGetRot = nullptr;
+    void* miSetRot = nullptr;
+    void* miFindObjects = nullptr;
+    void* miFindByType = nullptr;
 
     // FieldInfo caches
     void* fHealth[8] = {};    int nHealth = 0;
@@ -91,10 +89,12 @@ std::vector<void*>& images() {
             size_t count = 0;
             void** asms = api.domain_get_assemblies(domain, &count);
             if (asms) {
+                std::vector<void*> found;
                 for (size_t i = 0; i < count; i++) {
                     void* img = api.assembly_get_image(asms[i]);
-                    if (img) R.images.push_back(img);
+                    if (img) found.push_back(img);
                 }
+                if (!found.empty()) R.images = found;
             }
         }
     }
@@ -150,6 +150,61 @@ void* typeObjectFor(void* klass) {
     void* t = api.class_get_type(klass);
     if (!t) return nullptr;
     return api.type_get_object(t);
+}
+
+// ---- managed calls through il2cpp_runtime_invoke --------------------------
+
+void* invokeM(void* mi, void* obj, void** params) {
+    if (!mi || !api.runtime_invoke) return nullptr;
+    void* exc = nullptr;
+    void* res = api.runtime_invoke(mi, obj, params, &exc);
+    if (exc) return nullptr;
+    return res;
+}
+
+bool unboxVec3(void* boxed, Vec3& out) {
+    if (!boxed || !api.object_unbox) return false;
+    void* p = api.object_unbox(boxed);
+    if (!p) return false;
+    memcpy(&out, p, sizeof(Vec3));
+    return true;
+}
+
+bool invokeVec3(void* mi, void* obj, void** params, Vec3& out) {
+    return unboxVec3(invokeM(mi, obj, params), out);
+}
+
+bool unboxQuat(void* boxed, Quat& out) {
+    if (!boxed || !api.object_unbox) return false;
+    void* p = api.object_unbox(boxed);
+    if (!p) return false;
+    memcpy(&out, p, sizeof(Quat));
+    return true;
+}
+
+bool unboxInt(void* boxed, int& out) {
+    if (!boxed || !api.object_unbox) return false;
+    void* p = api.object_unbox(boxed);
+    if (!p) return false;
+    int32_t v = 0;
+    memcpy(&v, p, sizeof(int32_t));
+    out = (int)v;
+    return true;
+}
+
+void* findObjectsOfType(void* typeObj, void* miFind, void* miByType) {
+    if (!typeObj) return nullptr;
+    void* typeArg = typeObj;
+    if (miFind) {
+        void* params[1] = { &typeArg };
+        return invokeM(miFind, nullptr, params);
+    }
+    if (miByType) {
+        int mode = 0;
+        void* params[2] = { &typeArg, &mode };
+        return invokeM(miByType, nullptr, params);
+    }
+    return nullptr;
 }
 
 // ---- typed field access (il2cpp_field_get_value when exported) ------------
@@ -224,11 +279,8 @@ void resolveLocked() {
     if (now - R.lastResolveTry < 1.0) return;
     R.lastResolveTry = now;
 
-    if (!il2::load()) {
-        R.apiReady = false;
-        return;
-    }
-    R.apiReady = true;
+    il2::beginLoad();
+    if (!il2::ready()) return;
     if (images().empty()) return;
 
     R.kCamera    = findUnityClass(offsets::kUnityCamera);
@@ -259,23 +311,11 @@ void resolveLocked() {
     R.miFindObjects  = findMethod(R.kObject, "FindObjectsOfType", 1);
     R.miFindByType   = findMethod(R.kObject, "FindObjectsByType", 2);
 
-    R.fnCamMain      = methodPointer(R.miCamMain);
-    R.fnW2S          = methodPointer(R.miW2S);
-    R.fnPixW         = methodPointer(R.miPixW);
-    R.fnPixH         = methodPointer(R.miPixH);
-    R.fnGetComponent = methodPointer(R.miGetComponent);
-    R.fnGetTransform = methodPointer(R.miGetTransform);
-    R.fnGetPos       = methodPointer(R.miGetPos);
-    R.fnGetRot       = methodPointer(R.miGetRot);
-    R.fnSetRot       = methodPointer(R.miSetRot);
-    R.fnFindObjects  = methodPointer(R.miFindObjects);
-    R.fnFindByType   = methodPointer(R.miFindByType);
-
-    if (!R.fnCamMain || !R.fnW2S || !R.fnPixW || !R.fnPixH ||
-        !R.fnGetComponent || !R.fnGetTransform || !R.fnGetPos ||
-        !R.fnGetRot || !R.fnSetRot || (!R.fnFindObjects && !R.fnFindByType))
+    if (!R.miCamMain || !R.miW2S || !R.miPixW || !R.miPixH ||
+        !R.miGetComponent || !R.miGetTransform || !R.miGetPos ||
+        !R.miGetRot || !R.miSetRot || (!R.miFindObjects && !R.miFindByType))
         return;
-    if (!api.class_get_type || !api.type_get_object) return;
+    if (!api.runtime_invoke || !api.object_unbox) return;
 
     R.typePlayer = typeObjectFor(R.kPlayer);
     if (!R.typePlayer) return;
@@ -322,27 +362,21 @@ void resolveLocked() {
              "player=%s biped=%s recoil=%s hp=%d head=%d team=%d local=%d find=%s",
              className(R.kPlayer), className(R.kBiped), className(R.kRecoil),
              R.nHealth, R.nHead, R.fTeam ? 1 : 0, R.fLocal ? 1 : 0,
-             R.fnFindObjects ? "FindObjectsOfType" : "FindObjectsByType");
+             R.miFindObjects ? "FindObjectsOfType" : "FindObjectsByType");
     R.summary = buf;
 }
 
 bool w2s(const Vec3& w, Vec2& out) {
-    if (!R.cam || !R.fnW2S || R.viewW <= 0.0f || R.viewH <= 0.0f) return false;
-    Vec3 sp = ((Vec3 (*)(void*, Vec3, void*))R.fnW2S)(R.cam, w, R.miW2S);
+    if (!R.cam || !R.miW2S || R.viewW <= 0.0f || R.viewH <= 0.0f) return false;
+    Vec3 wc = w;
+    void* params[1] = { &wc };
+    Vec3 sp;
+    if (!invokeVec3(R.miW2S, R.cam, params, sp)) return false;
     if (sp.z <= 0.01f) return false;
     const float s = R.scale > 0.0f ? R.scale : 1.0f;
     out.x = sp.x / s;
     out.y = (R.viewH - sp.y) / s;
     return true;
-}
-
-void* findObjectsOf(void* typeObj, void* miFind, void* fnFind, void* miByType, void* fnByType) {
-    if (!typeObj) return nullptr;
-    if (fnFind && miFind)
-        return ((void* (*)(void*, void*))fnFind)(typeObj, miFind);
-    if (fnByType && miByType)
-        return ((void* (*)(void*, int, void*))fnByType)(typeObj, 0, miByType);
-    return nullptr;
 }
 
 uint64_t arrayCount(void* arr) {
@@ -355,8 +389,7 @@ void applyNoRecoilLocked() {
     if (!R.kRecoil || !R.typeRecoil || R.nRecoil <= 0) return;
     if (!api.field_set_value) return;
 
-    void* arr = findObjectsOf(R.typeRecoil, R.miFindObjects, R.fnFindObjects,
-                              R.miFindByType, R.fnFindByType);
+    void* arr = findObjectsOfType(R.typeRecoil, R.miFindObjects, R.miFindByType);
     uint64_t count = arrayCount(arr);
     if (count == 0 || count > 64) return;
 
@@ -401,13 +434,16 @@ int localTeam() {
 }
 
 void currentRotation(Quat& out) {
-    if (!R.camTransform || !R.fnGetRot) return;
-    out = ((Quat (*)(void*, void*))R.fnGetRot)(R.camTransform, R.miGetRot);
+    if (!R.camTransform || !R.miGetRot) return;
+    Quat q;
+    if (unboxQuat(invokeM(R.miGetRot, R.camTransform, nullptr), q)) out = q;
 }
 
 void setRotation(const Quat& q) {
-    if (!R.camTransform || !R.fnSetRot) return;
-    ((void (*)(void*, Quat, void*))R.fnSetRot)(R.camTransform, q, R.miSetRot);
+    if (!R.camTransform || !R.miSetRot) return;
+    Quat qc = q;
+    void* params[1] = { &qc };
+    invokeM(R.miSetRot, R.camTransform, params);
 }
 
 Quat rotationTo(const Vec3& from, const Vec3& to) {
@@ -483,24 +519,26 @@ void tick() {
     R.lastCollect = now;
 
     // --- camera -----------------------------------------------------------
-    void* cam = ((void* (*)(void*))R.fnCamMain)(R.miCamMain);
+    void* cam = invokeM(R.miCamMain, nullptr, nullptr);
     if (!cam) return;
     R.cam = cam;
 
-    const int pw = ((int (*)(void*, void*))R.fnPixW)(cam, R.miPixW);
-    const int ph = ((int (*)(void*, void*))R.fnPixH)(cam, R.miPixH);
+    int pw = 0, ph = 0;
+    if (!unboxInt(invokeM(R.miPixW, cam, nullptr), pw)) return;
+    if (!unboxInt(invokeM(R.miPixH, cam, nullptr), ph)) return;
     if (pw <= 0 || ph <= 0) return;
     R.viewW = (float)pw;
     R.viewH = (float)ph;
 
-    void* camT = ((void* (*)(void*, void*))R.fnGetTransform)(cam, R.miGetTransform);
+    void* camT = invokeM(R.miGetTransform, cam, nullptr);
     if (!camT) return;
     R.camTransform = camT;
-    R.camPos = ((Vec3 (*)(void*, void*))R.fnGetPos)(camT, R.miGetPos);
+    Vec3 camPos;
+    if (!invokeVec3(R.miGetPos, camT, nullptr, camPos)) return;
+    R.camPos = camPos;
 
     // --- players (Object.FindObjectsOfType(PlayerController)) -------------
-    void* arr = findObjectsOf(R.typePlayer, R.miFindObjects, R.fnFindObjects,
-                             R.miFindByType, R.fnFindByType);
+    void* arr = findObjectsOfType(R.typePlayer, R.miFindObjects, R.miFindByType);
     const uint64_t count = arrayCount(arr);
     if (count == 0 || count > 128) return;
 
@@ -537,18 +575,20 @@ void tick() {
             if (fieldFloat(pl, R.fMaxHealth[k], v) && v > 0.0f) { maxHp = v; break; }
         }
 
-        void* tr = ((void* (*)(void*, void*))R.fnGetTransform)(pl, R.miGetTransform);
+        void* tr = invokeM(R.miGetTransform, pl, nullptr);
         if (!tr) continue;
-        Vec3 feet = ((Vec3 (*)(void*, void*))R.fnGetPos)(tr, R.miGetPos);
+        Vec3 feet;
+        if (!invokeVec3(R.miGetPos, tr, nullptr, feet)) continue;
         if (feet.x == 0.0f && feet.y == 0.0f && feet.z == 0.0f) continue;
 
         const float d = (feet - R.camPos).length();
         if (d > offsets::kMaxCollectDist) continue;
 
         Vec3 head(feet.x, feet.y + offsets::kHeadHeight, feet.z);
-        if (R.kBiped && R.typeBiped && R.nHead > 0) {
-            void* biped = ((void* (*)(void*, void*, void*))R.fnGetComponent)(
-                pl, R.typeBiped, R.miGetComponent);
+        if (R.kBiped && R.typeBiped && R.nHead > 0 && R.miGetComponent) {
+            void* typeArg = R.typeBiped;
+            void* params[1] = { &typeArg };
+            void* biped = invokeM(R.miGetComponent, pl, params);
             if (biped) {
                 for (int k = 0; k < R.nHead; k++) {
                     Vec3 h;
@@ -625,7 +665,9 @@ void tick() {
 }
 
 const char* resolverLabel() {
-    if (!il2::api.domain_get) return "no il2cpp";
+    const int st = il2::loadState().load();
+    if (st == 3) return "no il2cpp";
+    if (st != 2) return "loading";
     if (!R.resolved) return "waiting";
     return "ok";
 }

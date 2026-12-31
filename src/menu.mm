@@ -4,26 +4,19 @@
 #import <objc/message.h>
 
 // ---------------------------------------------------------------------------
-// dclient menu: a fixed 4:3 liquid-glass panel with violet / cyan accents.
-// Opened by a triple tap anywhere on the screen, closed by the X button.
-// Pages: RAGE / ESP / MISC. Every feature is a toggle or a slider.
+// dclient menu: a draggable 4:3 liquid-glass panel in a black / grey scheme.
+// Opened by a triple tap anywhere on the screen, closed by the X button,
+// moved by dragging the header. Pages: RAGE / ESP / MISC.
 // Only the panel itself catches touches — everything around it goes to game.
-//
-// Liquid glass:
-//   * iOS 26+ uses the system UIGlassEffect (looked up at runtime so the
-//     dylib also builds with older SDKs and runs on iOS 15..27.4);
-//   * on every iOS version the panel adds an animated liquid layer of
-//     drifting violet / cyan light blobs behind the glass, a glossy top
-//     highlight, a specular rim, a slow sweeping sheen and glass cards.
 // ---------------------------------------------------------------------------
 
 static const CGFloat kAspect = 4.0f / 3.0f;
 
-static UIColor* dcAccent(void)  { return [UIColor colorWithRed:0.55f green:0.36f blue:1.0f alpha:1.0f]; }
-static UIColor* dcAccent2(void) { return [UIColor colorWithRed:0.22f green:0.78f blue:0.98f alpha:1.0f]; }
-static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.97f alpha:1.0f]; }
-static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.58f alpha:1.0f]; }
-static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.12f]; }
+static UIColor* dcAccent(void)  { return [UIColor colorWithWhite:0.72f alpha:1.0f]; }
+static UIColor* dcAccent2(void) { return [UIColor colorWithWhite:0.92f alpha:1.0f]; }
+static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.96f alpha:1.0f]; }
+static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.52f alpha:1.0f]; }
+static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.14f]; }
 
 #pragma mark - System Liquid Glass (iOS 26+)
 
@@ -68,8 +61,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
         _fill = [CAGradientLayer layer];
         _fill.colors = @[
-            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.115].CGColor,
-            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.03].CGColor,
+            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.11].CGColor,
+            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.025].CGColor,
         ];
         _fill.startPoint = CGPointMake(0.0, 0.0);
         _fill.endPoint = CGPointMake(0.9, 1.0);
@@ -78,7 +71,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         _topLine = [CAGradientLayer layer];
         _topLine.colors = @[
             (__bridge id)[UIColor clearColor].CGColor,
-            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.42].CGColor,
+            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.40].CGColor,
             (__bridge id)[UIColor clearColor].CGColor,
         ];
         _topLine.startPoint = CGPointMake(0.0, 0.5);
@@ -132,6 +125,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) CAGradientLayer* sheen;
 @property (nonatomic, strong) CAGradientLayer* rim;
 @property (nonatomic, strong) CAShapeLayer* rimMask;
+@property (nonatomic, strong) UIView* dragHandle;
 @property (nonatomic, strong) UIView* content;
 @property (nonatomic, strong) NSArray<DCPanelPage*>* pages;
 @property (nonatomic, strong) NSArray<UIView*>* tabViews;
@@ -146,6 +140,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, assign) NSInteger activeTab;
 @property (nonatomic, assign) BOOL visible;
 @property (nonatomic, assign) BOOL liquidStarted;
+@property (nonatomic, assign) BOOL hasCustomCenter;
+@property (nonatomic, assign) CGPoint customCenter;
 @end
 
 @implementation DCGlassPanelView {
@@ -202,7 +198,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UISwitch* s = [[UISwitch alloc] init];
     s.tag = 3;
-    s.onTintColor = dcAccent();
+    s.onTintColor = [UIColor colorWithWhite:0.56f alpha:1.0f];
     s.on = on;
     [s addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
     [c addSubview:s];
@@ -234,8 +230,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     sl.minimumValue = mn;
     sl.maximumValue = mx;
     sl.value = v;
-    sl.minimumTrackTintColor = dcAccent();
-    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.18f];
+    sl.minimumTrackTintColor = [UIColor colorWithWhite:0.72f alpha:1.0f];
+    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.16f];
     [sl addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
     [c addSubview:sl];
     return c;
@@ -248,7 +244,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UILabel* t = [[UILabel alloc] init];
     t.tag = 5;
     t.text = @"STATUS";
-    t.textColor = dcAccent2();
+    t.textColor = dcAccent();
     [c addSubview:t];
 
     UILabel* s = [[UILabel alloc] init];
@@ -276,11 +272,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.tag = 3;
-    b.backgroundColor = [dcAccent() colorWithAlphaComponent:0.28f];
+    b.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.10f];
     b.layer.cornerRadius = 8.0f;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 0.7f;
-    b.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.28f].CGColor;
+    b.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.24f].CGColor;
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:dcText() forState:UIControlStateNormal];
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
@@ -419,7 +415,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.missValue.text = [NSString stringWithFormat:@"%.0f%%", gCfg.missChance * 100.0f];
     [self addCard:miss to:pg right:YES h:56.0f];
 
-    [self addCard:[self infoCard:@"Open: triple tap on the screen\nClose: X in the corner\nRage: full-screen instant aim\nTeam Check needs team data"]
+    [self addCard:[self infoCard:@"Open: triple tap on the screen\nClose: X in the corner\nMove: drag the header\nTeam Check needs team data"]
                 to:pg right:YES h:120.0f];
 
     return pg;
@@ -433,14 +429,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     p.layer.cornerRadius = 22.0f;
     p.layer.cornerCurve = kCACornerCurveContinuous;
     p.layer.borderWidth = 0.9f;
-    p.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.16f].CGColor;
+    p.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.18f].CGColor;
     p.clipsToBounds = YES;
     p.userInteractionEnabled = YES;
     p.hidden = YES;
     [self addSubview:p];
     self.panel = p;
 
-    // 1. liquid colour blobs behind the glass
+    // 1. monochrome liquid colour blobs behind the glass
     UIView* liquid = [[UIView alloc] init];
     liquid.userInteractionEnabled = NO;
     liquid.backgroundColor = [UIColor clearColor];
@@ -451,8 +447,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     CAGradientLayer* ga = [CAGradientLayer layer];
     ga.type = kCAGradientLayerRadial;
     ga.colors = @[
-        (__bridge id)[dcAccent() colorWithAlphaComponent:0.62].CGColor,
-        (__bridge id)[dcAccent() colorWithAlphaComponent:0.0].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.55f alpha:0.55f].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.55f alpha:0.0f].CGColor,
     ];
     ga.startPoint = CGPointMake(0.5, 0.5);
     ga.endPoint = CGPointMake(1.0, 1.0);
@@ -462,8 +458,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     CAGradientLayer* gb = [CAGradientLayer layer];
     gb.type = kCAGradientLayerRadial;
     gb.colors = @[
-        (__bridge id)[dcAccent2() colorWithAlphaComponent:0.60].CGColor,
-        (__bridge id)[dcAccent2() colorWithAlphaComponent:0.0].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.30f alpha:0.55f].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.30f alpha:0.0f].CGColor,
     ];
     gb.startPoint = CGPointMake(0.5, 0.5);
     gb.endPoint = CGPointMake(1.0, 1.0);
@@ -480,15 +476,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIView* tint = [[UIView alloc] init];
     tint.tag = 29;
-    tint.backgroundColor = [UIColor colorWithRed:0.015f green:0.015f blue:0.04f
-                                           alpha:(glass ? 0.26f : 0.44f)];
+    tint.backgroundColor = [UIColor colorWithWhite:0.0f alpha:(glass ? 0.42f : 0.62f)];
     tint.userInteractionEnabled = NO;
     [p addSubview:tint];
 
     // 3. glossy top highlight
     CAGradientLayer* gloss = [CAGradientLayer layer];
     gloss.colors = @[
-        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.13].CGColor,
+        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.11].CGColor,
         (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.0].CGColor,
     ];
     gloss.startPoint = CGPointMake(0.0, 0.0);
@@ -500,7 +495,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     CAGradientLayer* sheen = [CAGradientLayer layer];
     sheen.colors = @[
         (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.0].CGColor,
-        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.11].CGColor,
+        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.09].CGColor,
         (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.0].CGColor,
     ];
     sheen.locations = @[@0.42, @0.5, @0.58];
@@ -512,9 +507,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     // 5. specular rim (gradient stroke)
     CAGradientLayer* rim = [CAGradientLayer layer];
     rim.colors = @[
-        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.70].CGColor,
-        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.08].CGColor,
-        (__bridge id)[dcAccent2() colorWithAlphaComponent:0.50].CGColor,
+        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.65].CGColor,
+        (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.07].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.60f alpha:0.45f].CGColor,
     ];
     rim.startPoint = CGPointMake(0.0, 0.0);
     rim.endPoint = CGPointMake(1.0, 1.0);
@@ -547,11 +542,22 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     ver.textColor = dcDim();
     [p addSubview:ver];
 
+    // Drag handle: the whole header except the close button.
+    UIView* handle = [[UIView alloc] init];
+    handle.tag = 36;
+    handle.backgroundColor = [UIColor clearColor];
+    handle.userInteractionEnabled = YES;
+    UIPanGestureRecognizer* pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onHeaderPan:)];
+    [handle addGestureRecognizer:pan];
+    [p addSubview:handle];
+    self.dragHandle = handle;
+
     UIButton* close = [UIButton buttonWithType:UIButtonTypeCustom];
     close.tag = 32;
-    close.backgroundColor = [dcAccent() colorWithAlphaComponent:0.92f];
+    close.backgroundColor = [UIColor colorWithWhite:0.20f alpha:1.0f];
     close.layer.borderWidth = 0.8f;
-    close.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.35f].CGColor;
+    close.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.30f].CGColor;
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     close.tintColor = [UIColor whiteColor];
     [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
@@ -560,11 +566,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     // --- tab strip -------------------------------------------------------
     UIView* tabs = [[UIView alloc] init];
     tabs.tag = 34;
-    tabs.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.30f];
+    tabs.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.32f];
     tabs.layer.cornerRadius = 10.0f;
     tabs.layer.cornerCurve = kCACornerCurveContinuous;
     tabs.layer.borderWidth = 0.6f;
-    tabs.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.08f].CGColor;
+    tabs.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.09f].CGColor;
     [p addSubview:tabs];
 
     NSArray<NSArray<NSString*>*>* defs = @[
@@ -610,7 +616,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     self.activeTab = 0;
     [self showTab:0];
-    self.panel.frame = CGRectMake(0.0f, 0.0f, 480.0f, 360.0f);
+    self.panel.bounds = CGRectMake(0.0f, 0.0f, 480.0f, 360.0f);
     [self layoutContents];
 }
 
@@ -623,7 +629,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         UIView* tv = self.tabViews[i];
         UIImageView* ti = (UIImageView*)self.tabIcons[i];
         UILabel* tl = (UILabel*)[tv viewWithTag:21];
-        tv.backgroundColor = sel ? [dcAccent() colorWithAlphaComponent:0.30f] : [UIColor clearColor];
+        tv.backgroundColor = sel ? [UIColor colorWithWhite:1.0f alpha:0.15f] : [UIColor clearColor];
         tv.layer.cornerRadius = 8.0f;
         tv.layer.cornerCurve = kCACornerCurveContinuous;
         ti.tintColor = sel ? dcAccent2() : dcDim();
@@ -639,6 +645,22 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 #pragma mark - Layout
+
+- (CGPoint)clampCenter:(CGPoint)c {
+    const CGRect b = self.bounds;
+    const UIEdgeInsets sa = self.safeAreaInsets;
+    const CGFloat halfW = self.panel.bounds.size.width * 0.5f;
+    const CGFloat halfH = self.panel.bounds.size.height * 0.5f;
+    CGFloat minX = sa.left + halfW;
+    CGFloat maxX = b.size.width - sa.right - halfW;
+    CGFloat minY = sa.top + halfH;
+    CGFloat maxY = b.size.height - sa.bottom - halfH;
+    if (minX > maxX) { minX = maxX = b.size.width * 0.5f; }
+    if (minY > maxY) { minY = maxY = b.size.height * 0.5f; }
+    c.x = MAX(minX, MIN(maxX, c.x));
+    c.y = MAX(minY, MIN(maxY, c.y));
+    return c;
+}
 
 - (void)placePanel {
     const CGRect b = self.bounds;
@@ -657,9 +679,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     if (w > 900.0f) { w = 900.0f; h = w / kAspect; }
     if (w < 240.0f) { w = 240.0f; h = w / kAspect; }
 
-    const CGFloat x = sa.left + (b.size.width - sa.left - sa.right - w) * 0.5f;
-    const CGFloat y = sa.top + (b.size.height - sa.top - sa.bottom - h) * 0.5f;
-    self.panel.frame = CGRectMake(roundf(x), roundf(y), roundf(w), roundf(h));
+    self.panel.bounds = CGRectMake(0.0f, 0.0f, roundf(w), roundf(h));
+
+    CGPoint center = CGPointMake(sa.left + (b.size.width - sa.left - sa.right) * 0.5f,
+                                 sa.top + (b.size.height - sa.top - sa.bottom) * 0.5f);
+    if (self.hasCustomCenter) {
+        center = [self clampCenter:self.customCenter];
+        self.customCenter = center;
+    }
+    self.panel.center = center;
     [self layoutContents];
 }
 
@@ -700,6 +728,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UILabel* ver = (UILabel*)[self.panel viewWithTag:33];
     UIView* tabs = [self.panel viewWithTag:34];
     UIView* content = [self.panel viewWithTag:35];
+    UIView* handle = self.dragHandle;
 
     logo.frame = CGRectMake(pad + 2.0f * s, pad + (headerH - 18.0f * s) * 0.5f, 18.0f * s, 18.0f * s);
     title.font = [UIFont systemFontOfSize:15.5f * s weight:UIFontWeightHeavy];
@@ -710,6 +739,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     ver.frame = CGRectMake(CGRectGetMinX(close.frame) - 8.0f * s - 90.0f * s, pad, 90.0f * s, headerH);
 
     const CGFloat tabsY = pad + headerH + 2.0f * s;
+    handle.frame = CGRectMake(0.0f, 0.0f, CGRectGetMinX(close.frame) - 4.0f * s, tabsY);
     tabs.frame = CGRectMake(pad, tabsY, W - pad * 2.0f, tabsH);
 
     const NSInteger n = (NSInteger)self.tabViews.count;
@@ -808,6 +838,18 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [super layoutSubviews];
     if (self.visible && !self.panel.hidden) {
         [self placePanel];
+    }
+}
+
+- (void)onHeaderPan:(UIPanGestureRecognizer*)g {
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
+        CGPoint t = [g translationInView:self];
+        [g setTranslation:CGPointZero inView:self];
+        CGPoint c = CGPointMake(self.panel.center.x + t.x, self.panel.center.y + t.y);
+        c = [self clampCenter:c];
+        self.hasCustomCenter = YES;
+        self.customCenter = c;
+        self.panel.center = c;
     }
 }
 

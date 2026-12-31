@@ -3,6 +3,82 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+#pragma mark - Watermark
+
+// Shimmering grey/black "dclient" watermark at the bottom of the screen.
+@interface DCWatermarkView : UIView
+- (void)startShimmer;
+@end
+
+@implementation DCWatermarkView {
+    CAGradientLayer* _grad;
+    CATextLayer* _text;
+    CGFloat _fontSize;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.userInteractionEnabled = NO;
+        self.clipsToBounds = NO;
+
+        _fontSize = 26.0f;
+        _grad = [CAGradientLayer layer];
+        _grad.colors = @[
+            (__bridge id)[UIColor colorWithWhite:0.16f alpha:0.95].CGColor,
+            (__bridge id)[UIColor colorWithWhite:0.93f alpha:0.98].CGColor,
+            (__bridge id)[UIColor colorWithWhite:0.22f alpha:0.95f].CGColor,
+        ];
+        _grad.locations = @[@0.0, @0.5, @1.0];
+        _grad.startPoint = CGPointMake(0.0, 0.5);
+        _grad.endPoint = CGPointMake(1.0, 0.5);
+        _grad.frame = self.bounds;
+        [self.layer addSublayer:_grad];
+
+        _text = [CATextLayer layer];
+        _text.string = @"dclient";
+        UIFont* font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightHeavy];
+        _text.font = (__bridge CFTypeRef)font.fontName;
+        _text.fontSize = _fontSize;
+        _text.foregroundColor = [UIColor whiteColor].CGColor;
+        _text.alignmentMode = kCAAlignmentCenter;
+        _text.contentsScale = [UIScreen mainScreen].scale;
+        _text.frame = self.bounds;
+        _grad.mask = _text;
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _grad.frame = self.bounds;
+    UIFont* font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightHeavy];
+    CGFloat lineH = font.lineHeight + 2.0f;
+    _text.frame = CGRectMake(0.0f, roundf((self.bounds.size.height - lineH) * 0.5f),
+                             self.bounds.size.width, lineH);
+    _text.contentsScale = [UIScreen mainScreen].scale;
+    [CATransaction commit];
+}
+
+- (void)startShimmer {
+    if ([_grad animationForKey:@"dclient.wm.shimmer"]) return;
+    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"locations"];
+    a.fromValue = @[@(-1.0), @(-0.5), @(0.0)];
+    a.toValue = @[@(1.0), @(1.5), @(2.0)];
+    a.duration = 3.2;
+    a.repeatCount = HUGE_VALF;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    [_grad addAnimation:a forKey:@"dclient.wm.shimmer"];
+}
+
+@end
+
+#pragma mark - ESP renderer
+
 @interface DCRenderView : UIView
 @end
 
@@ -21,7 +97,7 @@
         if (r > 2.0f) {
             CGContextSetLineWidth(ctx, 1.2f);
             CGContextSetStrokeColorWithColor(ctx,
-                [UIColor colorWithRed:0.47f green:0.35f blue:0.98f alpha:0.55f].CGColor);
+                [UIColor colorWithWhite:0.78f alpha:0.55f].CGColor);
             CGContextStrokeEllipseInRect(ctx,
                 CGRectMake(size.width * 0.5f - r, size.height * 0.5f - r, r * 2.0f, r * 2.0f));
         }
@@ -49,11 +125,7 @@
         if (t < 0.0f) t = 0.0f;
         if (t > 1.0f) t = 1.0f;
 
-        // Near = warm red/orange, far = cool violet/cyan.
-        UIColor* col = [UIColor colorWithRed:1.0f - 0.55f * t
-                                       green:0.62f - 0.30f * t
-                                        blue:0.25f + 0.70f * t
-                                       alpha:0.95f];
+        UIColor* col = [UIColor colorWithWhite:0.95f - 0.35f * t alpha:0.95f];
 
         if (gCfg.espSnapline) {
             CGContextMoveToPoint(ctx, size.width * 0.5f, size.height);
@@ -85,7 +157,7 @@
             CGContextFillRect(ctx, bg);
 
             const CGFloat bh = h * frac;
-            UIColor* hc = [UIColor colorWithRed:1.0f - frac green:frac blue:0.25f alpha:0.95f];
+            UIColor* hc = [UIColor colorWithWhite:0.35f + 0.6f * frac alpha:0.95f];
             CGContextSetFillColorWithColor(ctx, hc.CGColor);
             CGContextFillRect(ctx, CGRectMake(x - 7.0f, y + (h - bh), bw, bh));
         }
@@ -120,10 +192,11 @@
 
 @end
 
-static UIWindow*       gWindow = nil;
-static DCRenderView*   gESP    = nil;
-static CADisplayLink*  gLink   = nil;
-static double          gLast   = 0.0;
+static UIWindow*        gWindow = nil;
+static DCRenderView*    gESP    = nil;
+static DCWatermarkView* gMark   = nil;
+static CADisplayLink*   gLink   = nil;
+static double           gLast   = 0.0;
 
 @interface DCFrameTicker : NSObject
 @end
@@ -156,9 +229,11 @@ static void dc_startDisplayLink(void) {
 
 static void dc_createOverlay(void) {
     if (gWindow) return;
+    if (![NSThread isMainThread]) return;
 
     UIApplication* app = [UIApplication sharedApplication];
     if (!app) return;
+    if (app.applicationState != UIApplicationStateActive) return;
 
     UIWindowScene* scene = nil;
     for (UIScene* s in app.connectedScenes) {
@@ -193,6 +268,18 @@ static void dc_createOverlay(void) {
     [vc.view addSubview:esp];
     gESP = esp;
 
+    // Shimmering "dclient" watermark at the bottom of the screen.
+    const CGFloat wmW = 220.0f, wmH = 34.0f;
+    DCWatermarkView* wm = [[DCWatermarkView alloc] initWithFrame:
+        CGRectMake((vc.view.bounds.size.width - wmW) * 0.5f,
+                   vc.view.bounds.size.height - wmH - 18.0f, wmW, wmH)];
+    wm.autoresizingMask = UIViewAutoresizingFlexibleTopMargin |
+                          UIViewAutoresizingFlexibleLeftMargin |
+                          UIViewAutoresizingFlexibleRightMargin;
+    [vc.view addSubview:wm];
+    [wm startShimmer];
+    gMark = wm;
+
     w.hidden = NO;
     gWindow = w;
 
@@ -210,15 +297,18 @@ void install() {
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                        dc_createOverlay();
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
                     }];
         [nc addObserverForName:UIApplicationDidFinishLaunchingNotification
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                        dc_createOverlay();
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
                     }];
-        dc_createOverlay();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
     });
 }
 
