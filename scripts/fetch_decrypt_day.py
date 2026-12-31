@@ -81,9 +81,11 @@ def get_signed_url():
         page.goto(APP_URL, wait_until="domcontentloaded", timeout=90000)
         page.wait_for_timeout(2500)
 
-        free_btn = page.locator("button.download-btn").first
-        free_btn.wait_for(state="visible", timeout=30000)
-        free_btn.click(force=True)
+        page.evaluate("""() => {
+            const b = document.querySelector('button.download-btn');
+            if (b) b.click();
+        }""")
+        page.wait_for_selector(".download-list .item", timeout=30000)
         log("download dialog opened")
 
         item_btn = page.locator(
@@ -95,16 +97,29 @@ def get_signed_url():
                 .some(b => !b.disabled && b.offsetParent !== null)""",
             timeout=45000,
         )
-        # The free link is opened with window.open() in a new tab.
+        # The free link is opened with window.open() in a new tab. Use a DOM
+        # click so ad iframes can never swallow the click.
         dl = None
         try:
             with page.expect_popup(timeout=30000) as popup_info:
-                item_btn.click(force=True)
+                item_btn.evaluate("el => el.click()")
             dl = popup_info.value
             dl.wait_for_load_state("domcontentloaded", timeout=60000)
         except Exception as e:
-            log("popup did not open:", repr(e))
-            if "/dl/" in page.url:
+            opened = page.evaluate("window.__dcOpened || []")
+            log("popup did not open:", repr(e), "opened:", opened)
+            if opened:
+                u = opened[-1]
+                if u.startswith("/"):
+                    u = "https://decrypt.day" + u
+                try:
+                    dl = page.context.new_page()
+                    dl.goto(u, referer="https://decrypt.day/app/id1359706682",
+                            wait_until="domcontentloaded", timeout=60000)
+                except Exception as e2:
+                    log("direct open failed:", repr(e2))
+                    dl = None
+            elif "/dl/" in page.url:
                 dl = page
         if dl is None:
             log("page url:", page.url)
@@ -130,12 +145,12 @@ def get_signed_url():
                 txt = (btn.inner_text() or "").strip()
                 enabled = btn.is_enabled()
                 if enabled and "Get download link" in txt and not clicked_get:
-                    btn.click(force=True)
+                    btn.evaluate("el => el.click()")
                     clicked_get = True
                     log("clicked 'Get download link'")
                 elif enabled and txt.startswith("Download") and clicked_get and clicks < 5:
                     clicks += 1
-                    btn.click(force=True)
+                    btn.evaluate("el => el.click()")
                     log("clicked 'Download'")
                     dl.wait_for_timeout(2500)
                     continue
