@@ -92,12 +92,7 @@ void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const
                     strlcpy(buf, replace, sizeof(buf));
                     const size_t n = avail < sizeof(buf) ? avail : sizeof(buf);
                     writeCodeMemory(path, buf, n);
-                    if (convertLoadCmd) {
-                        // Turn the injected LC_LOAD_DYLIB into a benign command so
-                        // the load-command list looks like the original one.
-                        uint32_t benign = LC_SOURCE_VERSION;
-                        writeCodeMemory(&lc->cmd, &benign, sizeof(benign));
-                    }
+                    (void)convertLoadCmd;
                 }
             }
         }
@@ -247,45 +242,32 @@ void locateByTrie(uint32_t dyldIdx) {
     const uint8_t* trie = (const uint8_t*)trieAddr;
 
     static const char* kNames[] = {
-        "_dyld_get_all_image_infos", "__dyld_get_all_image_infos",
         "_dyld_all_image_infos", "__dyld_all_image_infos", "dyld_all_image_infos",
     };
     for (const char* name : kNames) {
         uint64_t off = 0, flags = 0;
         if (!trieLookup(trie, expSize, name, off, flags)) continue;
         if (flags & 0x08) continue;
-        const uintptr_t addr = baseDelta + off;
+        const uintptr_t addr = (uintptr_t)hdr + off;
         (void)slide;
-        if (strstr(name, "get_all_image_infos")) {
-            typedef const struct dyld_all_image_infos* (*Fn)(void);
-            Fn fn = (Fn)addr;
-            const struct dyld_all_image_infos* ai = fn();
-            if (ai && ai->infoArray && ai->infoArrayCount > 4) {
-                gAllImages = const_cast<struct dyld_all_image_infos*>(ai);
-                gInfoArray = const_cast<struct dyld_image_info*>(ai->infoArray);
-                gInfoCount = &gAllImages->infoArrayCount;
-                gLocateMethod = "trie-fn";
-                return;
-            }
-        } else {
-            // data symbol: value at addr is the struct itself, or a pointer to it
-            struct dyld_all_image_infos tmp;
-            if (readMem(addr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
-                gAllImages = (struct dyld_all_image_infos*)addr;
+        (void)textVmaddr;
+        // data symbol: struct itself, or a pointer to it
+        struct dyld_all_image_infos tmp;
+        if (readMem(addr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
+            gAllImages = (struct dyld_all_image_infos*)addr;
+            gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+            gInfoCount = &gAllImages->infoArrayCount;
+            gLocateMethod = "trie-data";
+            return;
+        }
+        uintptr_t ptr = 0;
+        if (readMem(addr, &ptr, sizeof(ptr)) && ptr > 0x10000) {
+            if (readMem(ptr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
+                gAllImages = (struct dyld_all_image_infos*)ptr;
                 gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
                 gInfoCount = &gAllImages->infoArrayCount;
-                gLocateMethod = "trie-data";
+                gLocateMethod = "trie-ptr";
                 return;
-            }
-            uintptr_t ptr = 0;
-            if (readMem(addr, &ptr, sizeof(ptr)) && ptr > 0x10000) {
-                if (readMem(ptr, &tmp, sizeof(tmp)) && tmp.infoArray && tmp.infoArrayCount > 4) {
-                    gAllImages = (struct dyld_all_image_infos*)ptr;
-                    gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
-                    gInfoCount = &gAllImages->infoArrayCount;
-                    gLocateMethod = "trie-ptr";
-                    return;
-                }
             }
         }
     }
@@ -432,7 +414,7 @@ void scrubHeaders() {
         const struct mach_header_64* h =
             (const struct mach_header_64*)_dyld_get_image_header(i);
         if (h && h->magic == MH_MAGIC_64) {
-            scrubMachoPaths(h, "dclient", kFakeSelfPath, true);
+            scrubMachoPaths(h, "dclient", kFakeSelfPath, false);
         }
         break;
     }
