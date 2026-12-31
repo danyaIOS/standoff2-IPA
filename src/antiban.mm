@@ -657,11 +657,28 @@ void initDisguiseTarget() {
     strlcpy(gFakePath, "/usr/lib/libTailspin.dylib", sizeof(gFakePath));
 }
 
+const struct dyld_all_image_infos* getAllImageInfos() {
+    // Resolved at runtime: the accessor is not declared in the iOS SDK headers
+    // even though libdyld exports it.
+    typedef const struct dyld_all_image_infos* (*GetAII)(void);
+    static GetAII fn = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        fn = (GetAII)dlsym(RTLD_DEFAULT, "_dyld_get_all_image_infos");
+        if (!fn) fn = (GetAII)dlsym(RTLD_DEFAULT, "__dyld_get_all_image_infos");
+    }
+    if (fn) return fn();
+    const struct dyld_all_image_infos* data =
+        (const struct dyld_all_image_infos*)dlsym(RTLD_DEFAULT, "_dyld_all_image_infos");
+    return data;
+}
+
 void applyImageDisguise() {
     if (!gCfg.antiBan) return;
     initDisguiseTarget();
     if (!gSelfHeader || !gFakePath[0]) return;
-    const struct dyld_all_image_infos* ai = _dyld_get_all_image_infos();
+    const struct dyld_all_image_infos* ai = getAllImageInfos();
     if (!ai || !ai->infoArray) return;
     const uint32_t n = ai->infoArrayCount;
     for (uint32_t i = 0; i < n; i++) {
