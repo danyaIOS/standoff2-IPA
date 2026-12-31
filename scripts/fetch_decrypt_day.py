@@ -76,6 +76,9 @@ def get_signed_url():
         """)
         page = ctx.new_page()
         page.set_default_timeout(60000)
+        page.on("pageerror", lambda e: log("pageerror:", str(e)[:300]))
+        page.on("console", lambda m: log("console:", m.type, m.text[:200])
+                if m.type in ("error",) else None)
 
         log("opening", APP_URL)
         page.goto(APP_URL, wait_until="domcontentloaded", timeout=90000)
@@ -88,26 +91,42 @@ def get_signed_url():
         page.wait_for_selector(".download-list .item", timeout=30000)
         log("download dialog opened")
 
-        item_btn = page.locator(
-            ".download-list .item:not(.item-premier) button.download:visible").first
-        item_btn.wait_for(state="visible", timeout=30000)
         page.wait_for_function(
             """() => [...document.querySelectorAll(
                 '.download-list .item:not(.item-premier) button.download')]
                 .some(b => !b.disabled && b.offsetParent !== null)""",
             timeout=45000,
         )
+
         # The free link is opened with window.open() in a new tab. Use a DOM
         # click so ad iframes can never swallow the click.
         dl = None
+        click_eval = """() => {
+            const all = [...document.querySelectorAll(
+                '.download-list .item:not(.item-premier) button.download')];
+            const info = all.map(b => ({
+                disabled: b.disabled,
+                visible: b.offsetParent !== null,
+                text: (b.innerText || '').trim().slice(0, 30),
+                cls: b.className,
+            }));
+            const target = all.find(b => !b.disabled && b.offsetParent !== null);
+            if (target) {
+                target.click();
+                try { target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})); } catch (e) {}
+            }
+            return info;
+        }"""
         try:
-            with page.expect_popup(timeout=30000) as popup_info:
-                item_btn.evaluate("el => el.click()")
+            with page.expect_popup(timeout=15000) as popup_info:
+                info = page.evaluate(click_eval)
+                log("free buttons:", info)
             dl = popup_info.value
             dl.wait_for_load_state("domcontentloaded", timeout=60000)
         except Exception as e:
             opened = page.evaluate("window.__dcOpened || []")
-            log("popup did not open:", repr(e), "opened:", opened)
+            env = page.evaluate("({mode: window.__dcOpenMode, opened: window.__dcOpened})")
+            log("popup did not open:", repr(e), "opened:", opened, "env:", env)
             if opened:
                 u = opened[-1]
                 if u.startswith("/"):
@@ -122,6 +141,14 @@ def get_signed_url():
             elif "/dl/" in page.url:
                 dl = page
         if dl is None:
+            try:
+                dlg = page.evaluate("""() => {
+                    const d = document.querySelector('.download-list');
+                    return d ? d.outerHTML.slice(0, 2500) : 'no download-list';
+                }""")
+                log("dialog html:", dlg)
+            except Exception as e:
+                log("html dump failed:", repr(e))
             log("page url:", page.url)
             raise RuntimeError("free download link did not open")
         dl.wait_for_timeout(1200)
