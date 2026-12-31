@@ -11,7 +11,6 @@ DYLIB="${3:-dist/dclient.dylib}"
 
 [ -f "$IPA" ] || { echo "ERROR: IPA not found: $IPA" >&2; exit 1; }
 [ -f "$DYLIB" ] || { echo "ERROR: dylib not found: $DYLIB" >&2; exit 1; }
-command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
 
 DYLIB_NAME="$(basename "$DYLIB")"
 OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"
@@ -51,7 +50,12 @@ else
 fi
 [ -n "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
 echo "    load command -> $(basename "$TARGET_BIN")"
-insert_dylib "@executable_path/Frameworks/$DYLIB_NAME" "$TARGET_BIN" --inplace --all-yes
+if otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
+    echo "    already linked to $DYLIB_NAME, just swapping the dylib"
+else
+    command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
+    insert_dylib "@executable_path/Frameworks/$DYLIB_NAME" "$TARGET_BIN" --inplace --all-yes
+fi
 if ! otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
     echo "ERROR: insert_dylib did not add the load command" >&2
     exit 1
