@@ -37,7 +37,12 @@ jobs:
             URL="$(tr -d '\r\n' < .ipa_url)"
             UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
             echo "Downloading source IPA from .ipa_url"
-            curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$URL" || rm -f cache/source.ipa
+            if ! curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$URL"; then
+              echo "quick download failed; response preview:"
+              head -c 600 cache/source.ipa 2>/dev/null || true
+              echo
+              rm -f cache/source.ipa
+            fi
             if [ -s cache/source.ipa ]; then
               ls -lh cache/source.ipa
               file cache/source.ipa
