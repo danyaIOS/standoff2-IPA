@@ -82,16 +82,40 @@ void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const
 const struct dyld_all_image_infos* allImageInfos() {
     typedef const struct dyld_all_image_infos* (*GetAII)(void);
     static GetAII fn = nullptr;
+    static const void* dataSym = nullptr;
     static bool tried = false;
     if (!tried) {
         tried = true;
-        fn = (GetAII)dlsym(RTLD_DEFAULT, "_dyld_get_all_image_infos");
-        if (!fn) fn = (GetAII)dlsym(RTLD_DEFAULT, "__dyld_get_all_image_infos");
+        void* handles[4] = { RTLD_DEFAULT, nullptr, nullptr, nullptr };
+        int nh = 1;
+        void* h1 = dlopen("/usr/lib/system/libdyld.dylib", RTLD_LAZY);
+        if (h1) handles[nh++] = h1;
+        void* h2 = dlopen("/usr/lib/libdyld.dylib", RTLD_LAZY);
+        if (h2) handles[nh++] = h2;
+        for (int i = 0; i < nh && !fn; i++) {
+            fn = (GetAII)dlsym(handles[i], "_dyld_get_all_image_infos");
+            if (!fn) fn = (GetAII)dlsym(handles[i], "__dyld_get_all_image_infos");
+        }
+        if (!fn) {
+            for (int i = 0; i < nh && !dataSym; i++) {
+                dataSym = dlsym(handles[i], "_dyld_all_image_infos");
+                if (!dataSym) dataSym = dlsym(handles[i], "__dyld_all_image_infos");
+                if (!dataSym) dataSym = dlsym(handles[i], "dyld_all_image_infos");
+            }
+        }
     }
     if (fn) return fn();
-    const void* sym = dlsym(RTLD_DEFAULT, "_dyld_all_image_infos");
-    if (!sym) sym = dlsym(RTLD_DEFAULT, "__dyld_all_image_infos");
-    return (const struct dyld_all_image_infos*)sym;
+    if (dataSym) return (const struct dyld_all_image_infos*)dataSym;
+    return nullptr;
+}
+
+bool imageHiddenNow() {
+    if (!gSelfHeader) return false;
+    const uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        if ((uintptr_t)_dyld_get_image_header(i) == gSelfHeader) return false;
+    }
+    return true;
 }
 
 uintptr_t gSelfHeader = 0;
@@ -151,6 +175,10 @@ void install() {
 void tick() {
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
+}
+
+const char* status() {
+    return imageHiddenNow() ? "hidden" : "visible";
 }
 
 } // namespace antiban

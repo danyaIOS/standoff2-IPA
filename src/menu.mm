@@ -17,11 +17,14 @@
 
 static const CGFloat kAspect = 4.0f / 3.0f;
 
-static UIColor* dcAccent(void)  { return [UIColor colorWithWhite:0.82f alpha:1.0f]; }
-static UIColor* dcAccent2(void) { return [UIColor colorWithWhite:0.98f alpha:1.0f]; }
-static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.97f alpha:1.0f]; }
-static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.56f alpha:1.0f]; }
-static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.09f]; }
+static UIColor* dcAccent(void)  { return [UIColor colorWithWhite:0.70f alpha:1.0f]; }
+static UIColor* dcAccent2(void) { return [UIColor colorWithWhite:0.97f alpha:1.0f]; }
+static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.95f alpha:1.0f]; }
+static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.55f alpha:1.0f]; }
+static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.08f]; }
+static UIColor* dcBlue(void)    { return [UIColor colorWithRed:0.36f green:0.55f blue:1.0f alpha:1.0f]; }
+static UIColor* dcSlate(void)   { return [UIColor colorWithRed:0.26f green:0.30f blue:0.38f alpha:1.0f]; }
+static UIColor* dcCardBg(void)  { return [UIColor colorWithRed:0.078f green:0.094f blue:0.125f alpha:0.94f]; }
 
 // Writes the text to the clipboard and opens the system share sheet on top of
 // the overlay, so the value can also be copied or sent from there.
@@ -83,8 +86,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
         _fill = [CAGradientLayer layer];
         _fill.colors = @[
-            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.11].CGColor,
-            (__bridge id)[UIColor colorWithWhite:1.0f alpha:0.025].CGColor,
+            (__bridge id)[UIColor colorWithRed:0.095f green:0.115f blue:0.15f alpha:0.96f].CGColor,
+            (__bridge id)[UIColor colorWithRed:0.065f green:0.078f blue:0.105f alpha:0.96f].CGColor,
         ];
         _fill.startPoint = CGPointMake(0.0, 0.0);
         _fill.endPoint = CGPointMake(0.9, 1.0);
@@ -368,6 +371,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, assign) BOOL hasCustomCenter;
 @property (nonatomic, assign) CGPoint customCenter;
 @property (nonatomic, assign) BOOL locked;
+@property (nonatomic, assign) NSInteger segIndex;
+@property (nonatomic, strong) UIView* segControl;
 @property (nonatomic, strong) UITextField* lockKeyField;
 @property (nonatomic, strong) UILabel* lockStatusLabel;
 - (instancetype)initWithFrame:(CGRect)frame locked:(BOOL)locked;
@@ -482,7 +487,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UISwitch* s = [[UISwitch alloc] init];
     s.tag = 3;
-    s.onTintColor = [UIColor colorWithWhite:0.56f alpha:1.0f];
+    s.onTintColor = dcBlue();
     s.on = on;
     [s addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
     [c addSubview:s];
@@ -515,8 +520,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     sl.maximumValue = mx;
     sl.value = v;
     sl.continuous = YES;
-    sl.minimumTrackTintColor = [UIColor colorWithWhite:0.72f alpha:1.0f];
-    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.16f];
+    sl.minimumTrackTintColor = dcBlue();
+    sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.14f];
     [sl addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
     [c addSubview:sl];
     return c;
@@ -577,11 +582,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.tag = 3;
-    b.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.10f];
+    b.backgroundColor = [UIColor colorWithRed:0.12f green:0.15f blue:0.20f alpha:0.95f];
     b.layer.cornerRadius = 8.0f;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 0.7f;
-    b.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.24f].CGColor;
+    b.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.10f].CGColor;
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:dcText() forState:UIControlStateNormal];
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
@@ -796,7 +801,21 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self addCard:[self infoCard:OBFNS("Rage Mode snaps instantly inside Rage FOV and ignores Humanize / reaction delay.")]
                 to:pg right:NO h:96.0f];
 
-    [self addCard:[self statusCard] to:pg right:YES h:120.0f];
+    [self addCard:[self infoCard:OBFNS("Current status and resolver diagnostics are on the Info tab.")]
+                to:pg right:YES h:96.0f];
+
+    return pg;
+}
+
+- (DCPanelPage*)buildINFO {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    [self addCard:[self sectionCard:OBFNS("Status")] to:pg right:NO h:16.0f];
+    [self addCard:[self statusCard] to:pg right:NO h:110.0f];
+
+    [self addCard:[self sectionCard:OBFNS("About")] to:pg right:YES h:16.0f];
+    [self addCard:[self infoCard:OBFNS("dclient · Standoff 2 1.2.0\n\nMenu: double tap with three fingers\nClose: X in the header\nMove: drag the header anywhere")]
+                to:pg right:YES h:110.0f];
 
     return pg;
 }
@@ -926,7 +945,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIView* tint = [[UIView alloc] init];
     tint.tag = 29;
-    tint.backgroundColor = [UIColor colorWithWhite:0.0f alpha:(glass ? 0.42f : 0.62f)];
+    tint.backgroundColor = [UIColor colorWithRed:0.03f green:0.04f blue:0.06f alpha:(glass ? 0.62f : 0.86f)];
     tint.userInteractionEnabled = NO;
     [p addSubview:tint];
 
@@ -1000,6 +1019,12 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     ver.textAlignment = NSTextAlignmentLeft;
     ver.textColor = dcDim();
     [p addSubview:ver];
+
+    UIImageView* snow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"snowflake"]];
+    snow.tag = 38;
+    snow.tintColor = dcDim();
+    snow.contentMode = UIViewContentModeScaleAspectFit;
+    [p addSubview:snow];
 
     // Drag handle: the whole header except the close button.
     UIView* handle = [[UIView alloc] init];
@@ -1090,17 +1115,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     // --- tab strip -------------------------------------------------------
     UIView* tabs = [[UIView alloc] init];
     tabs.tag = 34;
-    tabs.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.42f];
-    tabs.layer.cornerRadius = 12.0f;
-    tabs.layer.cornerCurve = kCACornerCurveContinuous;
-    tabs.layer.borderWidth = 0.6f;
-    tabs.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.08f].CGColor;
+    tabs.backgroundColor = [UIColor clearColor];
     [p addSubview:tabs];
 
     UIView* indicator = [[UIView alloc] init];
-    indicator.backgroundColor = dcAccent2();
+    indicator.backgroundColor = dcBlue();
     indicator.layer.cornerRadius = 1.0f;
     indicator.userInteractionEnabled = NO;
+    indicator.hidden = YES;
     [tabs addSubview:indicator];
     self.tabIndicator = indicator;
 
@@ -1117,6 +1139,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         UIImageView* ti = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:defs[i][1]]];
         ti.tag = 20;
         ti.contentMode = UIViewContentModeScaleAspectFit;
+        ti.hidden = YES;
         [tv addSubview:ti];
         [icons addObject:ti];
 
@@ -1137,13 +1160,38 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.tabViews = tvs;
     self.tabIcons = icons;
 
+    // --- segmented control (Menu / Info) ---------------------------------
+    UIView* seg = [[UIView alloc] init];
+    seg.tag = 39;
+    seg.backgroundColor = [UIColor colorWithRed:0.095f green:0.112f blue:0.145f alpha:0.95f];
+    seg.layer.cornerRadius = 10.0f;
+    seg.layer.cornerCurve = kCACornerCurveContinuous;
+    seg.layer.borderWidth = 0.6f;
+    seg.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.06f].CGColor;
+    [p addSubview:seg];
+    self.segControl = seg;
+
+    NSArray<NSString*>* segTitles = @[OBFNS("Menu"), OBFNS("Info")];
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton* sb = [UIButton buttonWithType:UIButtonTypeCustom];
+        sb.tag = 300 + i;
+        sb.layer.cornerRadius = 8.0f;
+        sb.layer.cornerCurve = kCACornerCurveContinuous;
+        [sb setTitle:segTitles[i] forState:UIControlStateNormal];
+        sb.titleLabel.font = [UIFont systemFontOfSize:10.0f weight:UIFontWeightSemibold];
+        [sb setTitleColor:dcText() forState:UIControlStateNormal];
+        [sb addTarget:self action:@selector(onSegment:) forControlEvents:UIControlEventTouchUpInside];
+        [seg addSubview:sb];
+    }
+    self.segIndex = 0;
+
     // --- content ---------------------------------------------------------
     UIView* content = [[UIView alloc] init];
     content.tag = 35;
     [p addSubview:content];
     self.content = content;
 
-    self.pages = @[[self buildESP], [self buildAIM], [self buildRAGE], [self buildDEVICE]];
+    self.pages = @[[self buildESP], [self buildAIM], [self buildRAGE], [self buildDEVICE], [self buildINFO]];
     for (DCPanelPage* page in self.pages) {
         page.view.hidden = YES;
         [content addSubview:page.view];
@@ -1155,20 +1203,40 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self layoutContents];
 }
 
-- (void)showTab:(NSInteger)idx animated:(BOOL)animated {
-    if (idx == self.activeTab) return;
-    const NSInteger old = self.activeTab;
-    self.activeTab = idx;
-    for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) {
-        if (i != idx) self.pages[i].view.hidden = YES;
+- (void)styleChrome {
+    for (NSInteger i = 0; i < (NSInteger)self.tabViews.count; i++) {
+        const BOOL sel = (i == self.activeTab);
+        UIView* tv = self.tabViews[i];
+        UILabel* tl = (UILabel*)[tv viewWithTag:21];
+        UIImageView* ti = (UIImageView*)self.tabIcons[i];
+        ti.hidden = YES;
+        tv.backgroundColor = sel ? dcSlate() : [UIColor clearColor];
+        tv.layer.cornerRadius = 8.0f;
+        tv.layer.cornerCurve = kCACornerCurveContinuous;
+        tl.textColor = sel ? dcText() : dcDim();
     }
-    UIView* nv = self.pages[idx].view;
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton* sb = (UIButton*)[self.segControl viewWithTag:300 + i];
+        if (!sb) continue;
+        const BOOL sel = (i == self.segIndex);
+        sb.backgroundColor = sel ? dcSlate() : [UIColor clearColor];
+        [sb setTitleColor:sel ? dcText() : dcDim() forState:UIControlStateNormal];
+    }
+}
+
+- (void)updateVisiblePageAnimated:(BOOL)animated direction:(CGFloat)dir {
+    const NSInteger showIdx = (self.segIndex == 0) ? self.activeTab : 4;
+    if (showIdx < 0 || showIdx >= (NSInteger)self.pages.count) return;
+    for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) {
+        if (i != showIdx) self.pages[i].view.hidden = YES;
+    }
+    UIView* nv = self.pages[showIdx].view;
     nv.hidden = NO;
-    if (animated && old >= 0) {
+    if (animated) {
         nv.alpha = 0.0f;
-        const CGFloat dir = (idx > old) ? 1.0f : -1.0f;
+        if (dir == 0.0f) dir = 1.0f;
         nv.transform = CGAffineTransformMakeTranslation(14.0f * dir, 0.0f);
-        [UIView animateWithDuration:0.24
+        [UIView animateWithDuration:0.22
                               delay:0.0
                             options:UIViewAnimationOptionCurveEaseOut |
                                     UIViewAnimationOptionBeginFromCurrentState
@@ -1181,48 +1249,35 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         nv.alpha = 1.0f;
         nv.transform = CGAffineTransformIdentity;
     }
-
-    for (NSInteger i = 0; i < (NSInteger)self.tabViews.count; i++) {
-        const BOOL sel = (i == idx);
-        UIView* tv = self.tabViews[i];
-        UIImageView* ti = (UIImageView*)self.tabIcons[i];
-        UILabel* tl = (UILabel*)[tv viewWithTag:21];
-        tv.backgroundColor = sel ? [UIColor colorWithWhite:1.0f alpha:0.13f] : [UIColor clearColor];
-        tv.layer.cornerRadius = 8.0f;
-        tv.layer.cornerCurve = kCACornerCurveContinuous;
-        ti.tintColor = sel ? dcAccent2() : dcDim();
-        tl.textColor = sel ? dcText() : dcDim();
-    }
-
-    if (self.tabIndicator && idx >= 0 && idx < (NSInteger)self.tabViews.count) {
-        UIView* tv = self.tabViews[idx];
-        UIView* tabs = tv.superview;
-        if (tabs) {
-            CGRect f = CGRectMake(tv.center.x - tv.bounds.size.width * 0.24f,
-                                  tabs.bounds.size.height - 3.5f,
-                                  tv.bounds.size.width * 0.48f, 2.0f);
-            if (animated) {
-                [UIView animateWithDuration:0.3
-                                      delay:0.0
-                     usingSpringWithDamping:0.78
-                      initialSpringVelocity:0.4
-                                    options:UIViewAnimationOptionBeginFromCurrentState |
-                                            UIViewAnimationOptionAllowUserInteraction
-                                 animations:^{ self.tabIndicator.frame = f; }
-                                 completion:nil];
-            } else {
-                self.tabIndicator.frame = f;
-            }
-        }
-    }
-
+    [self styleChrome];
     if (animated && self.visible) [self refreshStatus];
+}
+
+- (void)showTab:(NSInteger)idx animated:(BOOL)animated {
+    if (idx == self.activeTab) return;
+    const NSInteger old = self.activeTab;
+    self.activeTab = idx;
+    const CGFloat dir = (old >= 0 && idx < old) ? -1.0f : 1.0f;
+    [self updateVisiblePageAnimated:animated direction:dir];
+}
+
+- (void)onSegment:(UIButton*)b {
+    const NSInteger idx = b.tag - 300;
+    if (idx == self.segIndex || idx < 0 || idx > 1) return;
+    self.segIndex = idx;
+    [self updateVisiblePageAnimated:YES direction:(idx == 0 ? -1.0f : 1.0f)];
 }
 
 - (void)onTab:(UIButton*)b {
     const NSInteger idx = b.tag - 100;
-    if (idx < 0 || idx >= (NSInteger)self.pages.count) return;
-    [self showTab:idx animated:YES];
+    if (idx < 0 || idx >= (NSInteger)self.tabViews.count) return;
+    if (self.segIndex != 0) {
+        self.segIndex = 0;
+        self.activeTab = idx;
+        [self updateVisiblePageAnimated:YES direction:1.0f];
+    } else {
+        [self showTab:idx animated:YES];
+    }
 
     // little press bounce on the tab
     UIView* tv = self.tabViews[idx];
@@ -1314,17 +1369,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIView* handle = self.dragHandle;
 
     if (self.locked) {
-        const CGFloat logoSize = 22.0f * s;
-        logo.frame = CGRectMake(pad + 2.0f * s, pad, logoSize, logoSize);
-        logo.layer.cornerRadius = 7.0f * s;
-        UILabel* logoText = (UILabel*)[logo viewWithTag:37];
-        logoText.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightBlack];
-        logoText.frame = logo.bounds;
-        title.font = [UIFont systemFontOfSize:14.0f * s weight:UIFontWeightHeavy];
-        title.frame = CGRectMake(pad + 30.0f * s, pad - 1.0f * s, 180.0f * s, 19.0f * s);
-        ver.font = [UIFont systemFontOfSize:6.8f * s weight:UIFontWeightBold];
-        ver.frame = CGRectMake(pad + 30.5f * s, pad + 16.5f * s, 130.0f * s, 10.0f * s);
-        close.frame = CGRectMake(W - pad - 24.0f * s, pad + (logoSize - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
+        logo.hidden = YES;
+        ver.hidden = YES;
+        title.font = [UIFont systemFontOfSize:17.0f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(pad + 2.0f * s, pad, 200.0f * s, headerH);
+        close.frame = CGRectMake(W - pad - 24.0f * s, pad + (headerH - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
         close.layer.cornerRadius = 12.0f * s;
         handle.frame = CGRectMake(0.0f, 0.0f, W, pad + headerH + 2.0f * s);
 
@@ -1344,47 +1393,50 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         return;
     }
 
-    const CGFloat logoSize = 24.0f * s;
-    logo.frame = CGRectMake(pad + 2.0f * s, pad + 1.0f * s, logoSize, logoSize);
-    logo.layer.cornerRadius = 7.0f * s;
-    UILabel* logoText = (UILabel*)[logo viewWithTag:37];
-    logoText.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBlack];
-    logoText.frame = logo.bounds;
-    title.font = [UIFont systemFontOfSize:14.5f * s weight:UIFontWeightHeavy];
-    title.frame = CGRectMake(pad + 32.0f * s, pad - 0.5f * s, 240.0f * s, 20.0f * s);
-    close.frame = CGRectMake(W - pad - 26.0f * s, pad + (logoSize - 26.0f * s) * 0.5f, 26.0f * s, 26.0f * s);
-    close.layer.cornerRadius = 13.0f * s;
-    ver.font = [UIFont systemFontOfSize:7.0f * s weight:UIFontWeightBold];
-    ver.frame = CGRectMake(pad + 32.5f * s, pad + 18.0f * s, 140.0f * s, 11.0f * s);
+    logo.hidden = YES;
+    ver.hidden = YES;
+    UIImageView* snow = (UIImageView*)[self.panel viewWithTag:38];
 
-    const CGFloat tabsY = pad + headerH + 1.0f * s;
+    title.font = [UIFont systemFontOfSize:18.0f * s weight:UIFontWeightHeavy];
+    title.frame = CGRectMake(pad + 2.0f * s, pad, 88.0f * s, headerH);
+    close.frame = CGRectMake(W - pad - 24.0f * s, pad + (headerH - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
+    close.layer.cornerRadius = 12.0f * s;
+    const CGFloat snowX = CGRectGetMinX(close.frame) - 6.0f * s - 18.0f * s;
+    snow.frame = CGRectMake(snowX, pad + (headerH - 17.0f * s) * 0.5f, 18.0f * s, 17.0f * s);
+
+    const CGFloat tabsX = pad + 92.0f * s;
+    tabs.frame = CGRectMake(tabsX, pad + 2.0f * s, MAX(40.0f * s, snowX - 8.0f * s - tabsX), headerH - 4.0f * s);
     handle.frame = CGRectMake(0.0f, 0.0f, W, pad + headerH + 2.0f * s);
-    tabs.frame = CGRectMake(pad, tabsY, W - pad * 2.0f, tabsH);
 
     const NSInteger n = (NSInteger)self.tabViews.count;
     if (n > 0) {
         const CGFloat tw = tabs.bounds.size.width / (CGFloat)n;
         for (NSInteger i = 0; i < n; i++) {
             UIView* tv = self.tabViews[i];
-            tv.frame = CGRectMake(tw * (CGFloat)i + 3.0f * s, 3.0f * s,
-                                  tw - 6.0f * s, tabsH - 7.0f * s);
-            UIImageView* ti = (UIImageView*)self.tabIcons[i];
+            tv.frame = CGRectMake(tw * (CGFloat)i + 1.5f * s, 2.0f * s,
+                                  tw - 3.0f * s, tabs.bounds.size.height - 4.0f * s);
             UILabel* tl = (UILabel*)[tv viewWithTag:21];
             UIButton* tb = (UIButton*)[tv viewWithTag:100 + i];
-            ti.frame = CGRectMake((tv.bounds.size.width - 12.0f * s) * 0.5f,
-                                  2.5f * s, 12.0f * s, 12.0f * s);
-            tl.font = [UIFont systemFontOfSize:6.5f * s weight:UIFontWeightBold];
-            tl.frame = CGRectMake(0.0f, 15.0f * s, tv.bounds.size.width, 9.0f * s);
+            tl.font = [UIFont systemFontOfSize:9.5f * s weight:UIFontWeightSemibold];
+            tl.frame = tv.bounds;
             tb.frame = tv.bounds;
         }
-        const NSInteger cur = self.activeTab >= 0 ? self.activeTab : 0;
-        UIView* tv = self.tabViews[cur];
-        self.tabIndicator.frame = CGRectMake(tv.center.x - tv.bounds.size.width * 0.24f,
-                                             tabs.bounds.size.height - 3.5f,
-                                             tv.bounds.size.width * 0.48f, 2.0f);
     }
 
-    const CGFloat contentY = tabsY + tabsH + 5.0f * s;
+    UIView* seg = self.segControl;
+    const CGFloat segY = pad + headerH + 4.0f * s;
+    const CGFloat segH = 26.0f * s;
+    seg.frame = CGRectMake(pad, segY, W - pad * 2.0f, segH);
+    seg.layer.cornerRadius = 10.0f * s;
+    const CGFloat segW = (seg.bounds.size.width - 6.0f * s) * 0.5f;
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton* sb = (UIButton*)[seg viewWithTag:300 + i];
+        sb.frame = CGRectMake(3.0f * s + i * segW, 3.0f * s, segW, segH - 6.0f * s);
+        sb.layer.cornerRadius = 8.0f * s;
+        sb.titleLabel.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightSemibold];
+    }
+
+    const CGFloat contentY = segY + segH + 5.0f * s;
     content.frame = CGRectMake(pad, contentY, W - pad * 2.0f, H - contentY - pad);
     const CGFloat contentW = content.bounds.size.width;
     const CGFloat colW = (contentW - gap) * 0.5f;
@@ -1409,6 +1461,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
             y += h + cardGap;
         }
     }
+    [self styleChrome];
 }
 
 - (void)arrangeCard:(UIView*)c h:(CGFloat)h s:(CGFloat)s {
@@ -1636,7 +1689,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         NSString* sum = [NSString stringWithUTF8String:game::resolvedSummary()];
         if (!sum) sum = @"";
         if (sum.length > 200) sum = [[sum substringToIndex:200] stringByAppendingString:@"..."];
-        self.summaryLabel.text = sum;
+        self.summaryLabel.text = [NSString stringWithFormat:@"%@ · dyld %s", sum, antiban::status()];
     }
 }
 
