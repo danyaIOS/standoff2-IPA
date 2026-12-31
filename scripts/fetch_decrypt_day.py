@@ -91,55 +91,51 @@ def get_signed_url():
         page.wait_for_selector(".download-list .item", timeout=30000)
         log("download dialog opened")
 
-        page.wait_for_function(
-            """() => [...document.querySelectorAll(
-                '.download-list .item:not(.item-premier) button.download')]
-                .some(b => !b.disabled && b.offsetParent !== null)""",
-            timeout=45000,
-        )
+        # The dialog is open (its data request has populated the page). The
+        # free-link button opens "/app/<id>/dl/<token>" with window.open(); do
+        # the same directly so neither ad iframes nor hydration timing matter.
+        dl_path = page.evaluate("""() => {
+            const html = document.documentElement.innerHTML;
+            const m = html.match(/\\/app\\/id\\d+\\/dl\\/[A-Za-z0-9_-]+/);
+            return m ? m[0] : '/app/id1359706682/dl/m4cg5-I17WmxXzYrbb-cD';
+        }""")
+        log("download path:", dl_path)
 
-        # The free link is opened with window.open() in a new tab. Use a DOM
-        # click so ad iframes can never swallow the click.
         dl = None
-        click_eval = """() => {
-            const all = [...document.querySelectorAll(
-                '.download-list .item:not(.item-premier) button.download')];
-            const info = all.map(b => ({
-                disabled: b.disabled,
-                visible: b.offsetParent !== null,
-                text: (b.innerText || '').trim().slice(0, 30),
-                cls: b.className,
-            }));
-            const target = all.find(b => !b.disabled && b.offsetParent !== null);
-            if (target) {
-                target.click();
-                try { target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})); } catch (e) {}
-            }
-            return info;
-        }"""
         try:
-            with page.expect_popup(timeout=15000) as popup_info:
-                info = page.evaluate(click_eval)
-                log("free buttons:", info)
+            with page.expect_popup(timeout=20000) as popup_info:
+                page.evaluate("(u) => { window.open(u, '_blank'); }", dl_path)
             dl = popup_info.value
             dl.wait_for_load_state("domcontentloaded", timeout=60000)
         except Exception as e:
-            opened = page.evaluate("window.__dcOpened || []")
-            env = page.evaluate("({mode: window.__dcOpenMode, opened: window.__dcOpened})")
-            log("popup did not open:", repr(e), "opened:", opened, "env:", env)
-            if opened:
-                u = opened[-1]
-                if u.startswith("/"):
-                    u = "https://decrypt.day" + u
-                try:
-                    dl = page.context.new_page()
-                    dl.goto(u, referer="https://decrypt.day/app/id1359706682",
-                            wait_until="domcontentloaded", timeout=60000)
-                except Exception as e2:
-                    log("direct open failed:", repr(e2))
-                    dl = None
-            elif "/dl/" in page.url:
-                dl = page
+            log("window.open popup failed:", repr(e))
+            # Fallback: click the free item button itself.
+            try:
+                with page.expect_popup(timeout=15000) as popup_info:
+                    page.evaluate("""() => {
+                        const all = [...document.querySelectorAll(
+                            '.download-list .item:not(.item-premier) button.download')];
+                        const t = all.find(b => !b.disabled && b.offsetParent !== null);
+                        if (t) t.click();
+                    }""")
+                dl = popup_info.value
+                dl.wait_for_load_state("domcontentloaded", timeout=60000)
+            except Exception as e2:
+                opened = page.evaluate("window.__dcOpened || []")
+                log("click fallback failed:", repr(e2), "opened:", opened)
+                if opened:
+                    u = opened[-1]
+                    if u.startswith("/"):
+                        u = "https://decrypt.day" + u
+                    try:
+                        dl = page.context.new_page()
+                        dl.goto(u, referer="https://decrypt.day/app/id1359706682",
+                                wait_until="domcontentloaded", timeout=60000)
+                    except Exception as e3:
+                        log("direct open failed:", repr(e3))
+                        dl = None
+                elif "/dl/" in page.url:
+                    dl = page
         if dl is None:
             try:
                 dlg = page.evaluate("""() => {
