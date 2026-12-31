@@ -213,7 +213,7 @@ bool acceptAllImages(uintptr_t addr) {
     struct dyld_all_image_infos tmp;
     if (!readMem(addr, &tmp, sizeof(tmp))) return false;
     if (!tmp.infoArray || tmp.infoArrayCount < 4 || tmp.infoArrayCount > 200000) return false;
-    if (tmp.version == 0 || tmp.version > 200) return false;
+    if (tmp.version > 100000) return false;
     const uint32_t curCount = _dyld_image_count();
     if (curCount > 0 && tmp.infoArrayCount != curCount) return false;
     struct dyld_image_info e0;
@@ -387,7 +387,7 @@ bool validateAllImagesStruct(uintptr_t addr, uintptr_t mainHdr, uintptr_t hdr1) 
     struct dyld_all_image_infos tmp;
     if (!readMem(addr, &tmp, sizeof(tmp))) return false;
     if (!tmp.infoArray || tmp.infoArrayCount < 4 || tmp.infoArrayCount > 100000) return false;
-    if (tmp.version < 1 || tmp.version > 100) return false;
+    if (tmp.version > 100000) return false;
     struct dyld_image_info e0, e1;
     const uintptr_t arr = (uintptr_t)tmp.infoArray;
     if (!readMem(arr, &e0, sizeof(e0))) return false;
@@ -464,9 +464,7 @@ void locateByAllImagesScan() {
                     const size_t segSize = (size_t)seg->vmsize;
                     if (segSize > 16 && segSize < 32 * 1024 * 1024) {
                         for (size_t off = 0; off + 16 <= segSize; off += 8) {
-                            uint32_t ver = 0, cnt = 0;
-                            memcpy(&ver, (const void*)(segBase + off), 4);
-                            if (ver < 1 || ver > 100) continue;
+                            uint32_t cnt = 0;
                             memcpy(&cnt, (const void*)(segBase + off + 4), 4);
                             if (cnt != n) continue;
                             uintptr_t arr = 0;
@@ -491,6 +489,96 @@ void locateByAllImagesScan() {
     }
 }
 
+bool locateInHeaderSegments(const struct mach_header_64* hdr, intptr_t slide) {
+    const uint32_t n = _dyld_image_count();
+    if (n < 4) return false;
+    const uintptr_t mainHdr = (uintptr_t)_dyld_get_image_header(0);
+    const uintptr_t hdr1 = (uintptr_t)_dyld_get_image_header(1);
+    uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+    for (uint32_t c = 0; c < hdr->ncmds && !gAllImages; c++) {
+        struct load_command lc;
+        if (!readMem(cur, &lc, sizeof(lc)) || lc.cmdsize < 8 || lc.cmdsize > 65536) break;
+        if (lc.cmd == LC_SEGMENT_64) {
+            struct segment_command_64 seg;
+            if (readMem(cur, &seg, sizeof(seg))) {
+                const bool isData = strstr(seg.segname, "DATA") != nullptr ||
+                                    strncmp(seg.segname, "__AUTH", 6) == 0;
+                if (isData) {
+                    const uintptr_t base = (uintptr_t)(seg.vmaddr + slide);
+                    const size_t size = (size_t)seg.vmsize;
+                    if (size > 16 && size < 64 * 1024 * 1024) {
+                        for (size_t off = 0; off + 16 <= size; off += 8) {
+                            uint32_t cnt = 0;
+                            uintptr_t arr = 0;
+                            memcpy(&cnt, (const void*)(base + off + 4), 4);
+                            if (cnt != n) continue;
+                            memcpy(&arr, (const void*)(base + off + 8), 8);
+                            if (arr < 0x10000) continue;
+                            struct dyld_image_info e0, e1;
+                            if (!readMem(arr, &e0, sizeof(e0))) continue;
+                            if ((uintptr_t)e0.imageLoadAddress != mainHdr) continue;
+                            if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) continue;
+                            if ((uintptr_t)e1.imageLoadAddress != hdr1) continue;
+                            gAllImages = (struct dyld_all_image_infos*)(base + off);
+                            gInfoArray = (struct dyld_image_info*)arr;
+                            gInfoCount = &gAllImages->infoArrayCount;
+                            gLocateMethod = "scan-all";
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        cur += lc.cmdsize;
+    }
+    return false;
+}
+
+// dyld itself is not always listed among the loaded images, so look for the
+// Mach-O image that owns the code of _dyld_image_count by scanning pages below
+// its address, then search that image's data segments.
+void locateNearDyldApi() {
+    const uintptr_t fn = (uintptr_t)&_dyld_image_count;
+    if (fn < 0x10000) return;
+    uintptr_t cand = fn & ~(uintptr_t)0x3FFF;
+    for (int step = 0; step < 16384 && !gAllImages; step++, cand -= 0x4000) {
+        if (cand < 0x10000) break;
+        uint32_t magic = 0;
+        if (!readMem(cand, &magic, 4)) continue;
+        if (magic != MH_MAGIC_64) continue;
+        struct mach_header_64 h;
+        if (!readMem(cand, &h, sizeof(h))) continue;
+        if (h.ncmds < 2 || h.ncmds > 8192) continue;
+        uintptr_t lcur = cand + sizeof(h);
+        uint64_t textVm = 0, textSize = 0;
+        bool foundText = false;
+        for (uint32_t i = 0; i < h.ncmds; i++) {
+            struct load_command lc;
+            if (!readMem(lcur, &lc, sizeof(lc))) break;
+            if (lc.cmdsize < 8 || lc.cmdsize > 65536) break;
+            if (lc.cmd == LC_SEGMENT_64) {
+                struct segment_command_64 seg;
+                if (readMem(lcur, &seg, sizeof(seg))) {
+                    if (strncmp(seg.segname, "__TEXT", 16) == 0) {
+                        textVm = seg.vmaddr;
+                        textSize = seg.vmsize;
+                        foundText = true;
+                    }
+                }
+            }
+            lcur += lc.cmdsize;
+        }
+        if (!foundText) continue;
+        const uintptr_t baseDelta = cand - (uintptr_t)textVm;
+        const uintptr_t textStart = baseDelta + (uintptr_t)textVm;
+        if (fn < textStart || fn >= textStart + (uintptr_t)textSize) continue;
+        if (locateInHeaderSegments((const struct mach_header_64*)cand, (intptr_t)baseDelta)) {
+            gLocateMethod = "near-dyld";
+            return;
+        }
+    }
+}
+
 void locateDyldInfo() {
     if (gAllImages) return;
     static CFAbsoluteTime lastTry = 0;
@@ -500,6 +588,8 @@ void locateDyldInfo() {
     tryDlsymLocate();
     if (gAllImages) return;
     locateByAllImagesScan();
+    if (gAllImages) return;
+    locateNearDyldApi();
     if (gAllImages) return;
     const uint32_t n = _dyld_image_count();
     uint32_t dyldIdx = 0;
