@@ -427,7 +427,6 @@ static void dc_attachTouchMonitors(void) {
     }
     if ((frame % 30u) == 0u) {
         key::tick();
-        if (!key::active() && !menu::lockVisible()) menu::showLock(nullptr);
     }
 
     game::tick();
@@ -507,7 +506,6 @@ static void dc_createOverlay(void) {
     dc_startDisplayLink();
 
     key::tick();
-    if (!key::active()) menu::showLock(nullptr);
 }
 
 namespace esp {

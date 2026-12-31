@@ -29,9 +29,9 @@ struct CheatConfig {
     bool  rage          = false;   // blatant mode: instant, big FOV, no humanize
     bool  aimbot        = false;   // smooth aim assist
     bool  silentAim     = false;   // instant snap (no smoothing) at the shot
-    bool  aimHead       = true;    // head instead of chest
-    bool  aimOnFire     = true;    // only while a finger is on the screen
-    bool  humanize      = true;    // reaction delay, micro jitter, easing
+    bool  aimHead       = false;   // head instead of chest
+    bool  aimOnFire     = false;   // only while a finger is on the screen
+    bool  humanize      = false;   // reaction delay, micro jitter, easing
     bool  teamCheck     = false;   // ignore teammates when the game exposes teams
     float aimFov        = 140.0f;  // aim radius around the crosshair, points
     float rageFov       = 420.0f;  // aim radius in Rage Mode, points
@@ -39,16 +39,16 @@ struct CheatConfig {
     float missChance    = 0.0f;    // 0..1 deliberate miss chance (humanize)
 
     // ---- ESP -------------------------------------------------------------
-    bool  esp           = true;
-    bool  espBox        = true;    // full 2D box
+    bool  esp           = false;
+    bool  espBox        = false;   // full 2D box
     bool  espCorners    = false;   // corner brackets
-    bool  espSkeleton   = true;    // bones
-    bool  espHealth     = true;
-    bool  espDistance   = true;
-    bool  espHeadDot    = true;
+    bool  espSkeleton   = false;   // bones
+    bool  espHealth     = false;
+    bool  espDistance   = false;
+    bool  espHeadDot    = false;
     bool  espSnapline   = false;
-    bool  showFov       = true;
-    float espDistanceLimit = 275.0f;
+    bool  showFov       = false;
+    float espDistanceLimit = 250.0f;
 
     // ---- MISC ------------------------------------------------------------
     bool  noRecoil      = false;
@@ -129,6 +129,7 @@ namespace menu {
     bool isOpen();
     void openFromTripleTap();
     void destroyIfClosed();
+    void reopenAfterUnlock();
     void showLock(const char* message);
     void hideLock();
     bool lockVisible();

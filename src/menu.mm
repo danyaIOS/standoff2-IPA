@@ -367,6 +367,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, assign) BOOL liquidStarted;
 @property (nonatomic, assign) BOOL hasCustomCenter;
 @property (nonatomic, assign) CGPoint customCenter;
+@property (nonatomic, assign) BOOL locked;
+@property (nonatomic, strong) UITextField* lockKeyField;
+@property (nonatomic, strong) UILabel* lockStatusLabel;
+- (instancetype)initWithFrame:(CGRect)frame locked:(BOOL)locked;
 @end
 
 @implementation DCGlassPanelView {
@@ -376,8 +380,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
+    return [self initWithFrame:frame locked:NO];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame locked:(BOOL)locked {
     self = [super initWithFrame:frame];
     if (self) {
+        self.locked = locked;
         self.backgroundColor = [UIColor clearColor];
         self.syncs = [NSMutableArray array];
         [self buildPanel];
@@ -1011,6 +1020,73 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
     [p addSubview:close];
 
+    if (self.locked) {
+        UIView* content = [[UIView alloc] init];
+        content.tag = 35;
+        [p addSubview:content];
+        self.content = content;
+
+        DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+        UIView* idCard = [self card];
+        idCard.tag = 107;
+        UILabel* idTitle = [[UILabel alloc] init];
+        idTitle.tag = 5;
+        idTitle.text = OBFNS("Device ID");
+        idTitle.textColor = dcAccent();
+        [idCard addSubview:idTitle];
+        UILabel* idVal = [[UILabel alloc] init];
+        idVal.tag = 6;
+        idVal.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
+        idVal.textColor = dcText();
+        idVal.adjustsFontSizeToFitWidth = YES;
+        idVal.minimumScaleFactor = 0.55f;
+        [idCard addSubview:idVal];
+        self.deviceIdValue = idVal;
+        UIButton* idBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        idBtn.tag = 7;
+        idBtn.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.10f];
+        idBtn.layer.cornerRadius = 6.0f;
+        [idBtn setTitle:OBFNS("Copy") forState:UIControlStateNormal];
+        [idBtn setTitleColor:dcText() forState:UIControlStateNormal];
+        idBtn.titleLabel.font = [UIFont systemFontOfSize:8.0f weight:UIFontWeightBold];
+        [idBtn addTarget:self action:@selector(onCopyDeviceId:) forControlEvents:UIControlEventTouchUpInside];
+        [idCard addSubview:idBtn];
+        [self addCard:idCard to:pg right:NO h:46.0f];
+
+        UIView* keyIn = [self inputCard:OBFNS("Key")
+                            placeholder:OBFNS("DCL-... / DCLU-...")
+                                   text:@""];
+        self.lockKeyField = (UITextField*)[keyIn viewWithTag:6];
+        [self addCard:keyIn to:pg right:NO h:46.0f];
+
+        [self addCard:[self actionCard:OBFNS("Activate") action:@selector(onLockActivate)]
+                    to:pg right:NO h:34.0f];
+        [self addCard:[self actionCard:OBFNS("Create key (30 days)") action:@selector(onLockCreate)]
+                    to:pg right:NO h:34.0f];
+
+        UIView* statusCard = [self card];
+        statusCard.tag = 105;
+        UILabel* sl = [[UILabel alloc] init];
+        sl.tag = 8;
+        sl.text = OBFNS("Enter a key or create one for this device");
+        sl.textColor = dcDim();
+        sl.numberOfLines = 2;
+        [statusCard addSubview:sl];
+        self.lockStatusLabel = sl;
+        [self addCard:statusCard to:pg right:NO h:32.0f];
+
+        self.pages = @[pg];
+        pg.view.hidden = NO;
+        [content addSubview:pg.view];
+        self.activeTab = 0;
+        self.tabViews = @[];
+        self.tabIcons = @[];
+        self.panel.bounds = CGRectMake(0.0f, 0.0f, 300.0f, 274.0f);
+        [self layoutContents];
+        return;
+    }
+
     // --- tab strip -------------------------------------------------------
     UIView* tabs = [[UIView alloc] init];
     tabs.tag = 34;
@@ -1171,16 +1247,25 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     const CGFloat availW = b.size.width - sa.left - sa.right - 16.0f;
     const CGFloat availH = b.size.height - sa.top - sa.bottom - 16.0f;
 
-    CGFloat w = availW;
-    CGFloat h = w / kAspect;
-    if (h > availH) {
-        h = availH;
-        w = h * kAspect;
+    if (self.locked) {
+        CGFloat w = MIN(availW, 320.0f);
+        CGFloat h = roundf(w * 274.0f / 300.0f);
+        if (h > availH) {
+            h = availH;
+            w = roundf(h * 300.0f / 274.0f);
+        }
+        self.panel.bounds = CGRectMake(0.0f, 0.0f, roundf(w), roundf(h));
+    } else {
+        CGFloat w = availW;
+        CGFloat h = w / kAspect;
+        if (h > availH) {
+            h = availH;
+            w = h * kAspect;
+        }
+        if (w > 900.0f) { w = 900.0f; h = w / kAspect; }
+        if (w < 240.0f) { w = 240.0f; h = w / kAspect; }
+        self.panel.bounds = CGRectMake(0.0f, 0.0f, roundf(w), roundf(h));
     }
-    if (w > 900.0f) { w = 900.0f; h = w / kAspect; }
-    if (w < 240.0f) { w = 240.0f; h = w / kAspect; }
-
-    self.panel.bounds = CGRectMake(0.0f, 0.0f, roundf(w), roundf(h));
 
     CGPoint center = CGPointMake(sa.left + (b.size.width - sa.left - sa.right) * 0.5f,
                                  sa.top + (b.size.height - sa.top - sa.bottom) * 0.5f);
@@ -1193,11 +1278,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     const CGRect pb = self.panel.bounds;
     if (pb.size.width < 10.0f || pb.size.height < 10.0f) return;
 
-    const CGFloat s = pb.size.width / 480.0f;
+    const CGFloat s = self.locked ? pb.size.width / 300.0f : pb.size.width / 480.0f;
     const CGFloat W = pb.size.width;
     const CGFloat H = pb.size.height;
     const CGFloat pad = 10.0f * s;
-    const CGFloat headerH = 40.0f * s;
+    const CGFloat headerH = (self.locked ? 34.0f : 40.0f) * s;
     const CGFloat tabsH = 30.0f * s;
     const CGFloat gap = 8.0f * s;
     const CGFloat corner = 22.0f * s;
@@ -1227,6 +1312,37 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIView* tabs = [self.panel viewWithTag:34];
     UIView* content = [self.panel viewWithTag:35];
     UIView* handle = self.dragHandle;
+
+    if (self.locked) {
+        const CGFloat logoSize = 22.0f * s;
+        logo.frame = CGRectMake(pad + 2.0f * s, pad, logoSize, logoSize);
+        logo.layer.cornerRadius = 7.0f * s;
+        UILabel* logoText = (UILabel*)[logo viewWithTag:37];
+        logoText.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightBlack];
+        logoText.frame = logo.bounds;
+        title.font = [UIFont systemFontOfSize:14.0f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(pad + 30.0f * s, pad - 1.0f * s, 180.0f * s, 19.0f * s);
+        ver.font = [UIFont systemFontOfSize:6.8f * s weight:UIFontWeightBold];
+        ver.frame = CGRectMake(pad + 30.5f * s, pad + 16.5f * s, 130.0f * s, 10.0f * s);
+        close.frame = CGRectMake(W - pad - 24.0f * s, pad + (logoSize - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
+        close.layer.cornerRadius = 12.0f * s;
+        handle.frame = CGRectMake(0.0f, 0.0f, W, pad + headerH + 2.0f * s);
+
+        const CGFloat contentY = pad + headerH + 4.0f * s;
+        content.frame = CGRectMake(pad, contentY, W - pad * 2.0f, H - contentY - pad);
+        DCPanelPage* pg = self.pages.firstObject;
+        pg.view.frame = content.bounds;
+        const CGFloat cardGap = 5.0f * s;
+        CGFloat y = 0.0f;
+        for (NSUInteger i = 0; i < pg.left.count; i++) {
+            UIView* c = pg.left[i];
+            const CGFloat h = pg.leftH[i].floatValue * s;
+            c.frame = CGRectMake(0.0f, y, content.bounds.size.width, h);
+            [self arrangeCard:c h:h s:s];
+            y += h + cardGap;
+        }
+        return;
+    }
 
     const CGFloat logoSize = 24.0f * s;
     logo.frame = CGRectMake(pad + 2.0f * s, pad + 1.0f * s, logoSize, logoSize);
@@ -1672,6 +1788,26 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     dcShareText(self.generatedKey, sender);
 }
 
+- (void)onLockActivate {
+    NSString* s = self.lockKeyField.text ?: @"";
+    if (key::activate(s.UTF8String)) {
+        [self.lockKeyField resignFirstResponder];
+        menu::reopenAfterUnlock();
+    } else {
+        self.lockStatusLabel.text = OBFNS("Invalid or expired key for this device");
+    }
+}
+
+- (void)onLockCreate {
+    std::string k = key::makeKey(key::deviceId(), 30);
+    if (!k.empty() && key::activate(k)) {
+        [self.lockKeyField resignFirstResponder];
+        menu::reopenAfterUnlock();
+    } else {
+        self.lockStatusLabel.text = OBFNS("Could not create a key");
+    }
+}
+
 @end
 
 static DCGlassPanelView* gMenuView = nil;
@@ -1804,16 +1940,13 @@ void hideLock() {
 
 void openFromTripleTap() {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!key::active()) {
-            showLock(nullptr);
-            return;
-        }
         if (!gMenuView) {
             UIView* root = esp::rootView();
             if (!root) return;
-            gMenuView = [[DCGlassPanelView alloc] initWithFrame:root.bounds];
+            gMenuView = [[DCGlassPanelView alloc] initWithFrame:root.bounds
+                                                         locked:!key::active()];
             gMenuView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            if (gMenuCenterSet) {
+            if (gMenuCenterSet && !gMenuView.locked) {
                 gMenuView.hasCustomCenter = YES;
                 gMenuView.customCenter = gMenuCenter;
             }
@@ -1823,9 +1956,19 @@ void openFromTripleTap() {
     });
 }
 
+void reopenAfterUnlock() {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gMenuView) {
+            [gMenuView removeFromSuperview];
+            gMenuView = nil;
+        }
+        openFromTripleTap();
+    });
+}
+
 void destroyIfClosed() {
     if (!gMenuView || gMenuView.visible) return;
-    if (gMenuView.hasCustomCenter) {
+    if (!gMenuView.locked && gMenuView.hasCustomCenter) {
         gMenuCenter = gMenuView.customCenter;
         gMenuCenterSet = true;
     }
