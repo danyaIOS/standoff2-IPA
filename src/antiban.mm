@@ -208,17 +208,25 @@ bool trieLookup(const uint8_t* p, size_t size, const char* symbol, uint64_t& add
 
 // ---- locating dyld_all_image_infos ----------------------------------------
 
+bool looksLikeMachHeader(uintptr_t a) {
+    if (a < 0x10000) return false;
+    uint32_t m = 0;
+    if (!readMem(a, &m, 4)) return false;
+    return m == MH_MAGIC_64 || m == MH_MAGIC || m == 0xbebafeca || m == 0xcafebabe;
+}
+
 bool acceptAllImages(uintptr_t addr) {
     if (addr < 0x10000) return false;
     struct dyld_all_image_infos tmp;
     if (!readMem(addr, &tmp, sizeof(tmp))) return false;
-    if (!tmp.infoArray || tmp.infoArrayCount < 4 || tmp.infoArrayCount > 200000) return false;
+    if (!tmp.infoArray || tmp.infoArrayCount < 2 || tmp.infoArrayCount > 200000) return false;
     if (tmp.version > 100000) return false;
-    const uint32_t curCount = _dyld_image_count();
-    if (curCount > 0 && tmp.infoArrayCount != curCount) return false;
-    struct dyld_image_info e0;
-    if (!readMem((uintptr_t)tmp.infoArray, &e0, sizeof(e0))) return false;
-    if (!e0.imageLoadAddress) return false;
+    struct dyld_image_info e0, e1;
+    const uintptr_t arr = (uintptr_t)tmp.infoArray;
+    if (!readMem(arr, &e0, sizeof(e0))) return false;
+    if (!looksLikeMachHeader((uintptr_t)e0.imageLoadAddress)) return false;
+    if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) return false;
+    if (!looksLikeMachHeader((uintptr_t)e1.imageLoadAddress)) return false;
     gAllImages = (struct dyld_all_image_infos*)addr;
     gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
     gInfoCount = &gAllImages->infoArrayCount;
@@ -464,17 +472,19 @@ void locateByAllImagesScan() {
                     const size_t segSize = (size_t)seg->vmsize;
                     if (segSize > 16 && segSize < 32 * 1024 * 1024) {
                         for (size_t off = 0; off + 16 <= segSize; off += 8) {
-                            uint32_t cnt = 0;
-                            memcpy(&cnt, (const void*)(segBase + off + 4), 4);
-                            if (cnt != n) continue;
+                            uint32_t ver = 0, cnt = 0;
                             uintptr_t arr = 0;
+                            memcpy(&ver, (const void*)(segBase + off), 4);
+                            if (ver > 100000) continue;
+                            memcpy(&cnt, (const void*)(segBase + off + 4), 4);
+                            if (cnt < 2 || cnt > 200000) continue;
                             memcpy(&arr, (const void*)(segBase + off + 8), 8);
                             if (arr < 0x10000) continue;
                             struct dyld_image_info e0, e1;
                             if (!readMem(arr, &e0, sizeof(e0))) continue;
-                            if ((uintptr_t)e0.imageLoadAddress != mainHdr) continue;
+                            if (!looksLikeMachHeader((uintptr_t)e0.imageLoadAddress)) continue;
                             if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) continue;
-                            if ((uintptr_t)e1.imageLoadAddress != hdr1) continue;
+                            if (!looksLikeMachHeader((uintptr_t)e1.imageLoadAddress)) continue;
                             gAllImages = (struct dyld_all_image_infos*)(segBase + off);
                             gInfoArray = (struct dyld_image_info*)arr;
                             gInfoCount = &gAllImages->infoArrayCount;
@@ -508,17 +518,19 @@ bool locateInHeaderSegments(const struct mach_header_64* hdr, intptr_t slide) {
                     const size_t size = (size_t)seg.vmsize;
                     if (size > 16 && size < 64 * 1024 * 1024) {
                         for (size_t off = 0; off + 16 <= size; off += 8) {
-                            uint32_t cnt = 0;
+                            uint32_t ver = 0, cnt = 0;
                             uintptr_t arr = 0;
+                            memcpy(&ver, (const void*)(base + off), 4);
+                            if (ver > 100000) continue;
                             memcpy(&cnt, (const void*)(base + off + 4), 4);
-                            if (cnt != n) continue;
+                            if (cnt < 2 || cnt > 200000) continue;
                             memcpy(&arr, (const void*)(base + off + 8), 8);
                             if (arr < 0x10000) continue;
                             struct dyld_image_info e0, e1;
                             if (!readMem(arr, &e0, sizeof(e0))) continue;
-                            if ((uintptr_t)e0.imageLoadAddress != mainHdr) continue;
+                            if (!looksLikeMachHeader((uintptr_t)e0.imageLoadAddress)) continue;
                             if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) continue;
-                            if ((uintptr_t)e1.imageLoadAddress != hdr1) continue;
+                            if (!looksLikeMachHeader((uintptr_t)e1.imageLoadAddress)) continue;
                             gAllImages = (struct dyld_all_image_infos*)(base + off);
                             gInfoArray = (struct dyld_image_info*)arr;
                             gInfoCount = &gAllImages->infoArrayCount;
