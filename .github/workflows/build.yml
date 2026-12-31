@@ -60,6 +60,9 @@ jobs:
             url="$INPUT_URL"
           elif [ -n "${VAR_URL:-}" ]; then
             url="$VAR_URL"
+          elif [ -s .ipa_url ]; then
+            url="$(tr -d '\r\n' < .ipa_url)"
+            echo "Using direct URL from .ipa_url"
           else
             url="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --paginate \
               --jq '.[].assets[] | select(.name | test("\\.ipa$")) | select(.name | test("^(dclient|DanyaCheat)") | not) | .browser_download_url' \
