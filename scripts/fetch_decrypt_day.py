@@ -28,19 +28,32 @@ def get_signed_url():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        launch_kwargs = dict(
-            headless=True,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-            ],
-            ignore_default_args=["--enable-automation"],
-        )
-        try:
-            # Full Chromium in new-headless mode is less likely to be challenged.
-            browser = p.chromium.launch(channel="chromium", **launch_kwargs)
-        except Exception:
-            browser = p.chromium.launch(**launch_kwargs)
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+        ]
+        # Prefer a real on-screen Chromium (headful passes Turnstile more
+        # reliably); fall back to headless if the runner has no GUI session.
+        launch_variants = [
+            dict(headless=False, channel="chromium"),
+            dict(headless=False),
+            dict(headless=True, channel="chromium"),
+            dict(headless=True),
+        ]
+        browser = None
+        for variant in launch_variants:
+            try:
+                browser = p.chromium.launch(
+                    args=launch_args,
+                    ignore_default_args=["--enable-automation"],
+                    **variant,
+                )
+                log("browser launched:", variant)
+                break
+            except Exception as e:
+                log("launch failed:", variant, repr(e))
+        if browser is None:
+            raise RuntimeError("could not launch Chromium")
         ctx = browser.new_context(
             user_agent=UA,
             viewport={"width": 390, "height": 844},
