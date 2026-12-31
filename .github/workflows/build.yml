@@ -35,8 +35,9 @@ jobs:
           rm -f cache/source.ipa
           if [ -s .ipa_url ]; then
             URL="$(tr -d '\r\n' < .ipa_url)"
+            UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
             echo "Downloading source IPA from .ipa_url"
-            curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -o cache/source.ipa "$URL" || rm -f cache/source.ipa
+            curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$URL" || rm -f cache/source.ipa
             if [ -s cache/source.ipa ]; then
               ls -lh cache/source.ipa
               file cache/source.ipa
@@ -91,8 +92,9 @@ jobs:
               | head -n 1 || true)"
           fi
           if [ -n "$url" ]; then
+            UA="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
             echo "Downloading source IPA: $url"
-            curl -fL --retry 3 --retry-delay 5 -o cache/source.ipa "$url" || rm -f cache/source.ipa
+            curl -fL --retry 3 --retry-delay 5 -A "$UA" -H "Referer: https://decrypt.day/" -H "Accept: */*" -o cache/source.ipa "$url" || rm -f cache/source.ipa
           fi
           if [ ! -s cache/source.ipa ]; then
             echo "::warning::No source IPA from input / SOURCE_IPA_URL / release asset; trying decrypt.day via Playwright"
