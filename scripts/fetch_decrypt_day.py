@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Best-effort automatic download of the decrypted Standoff 2 1.2.0 IPA
+(com.axlebolt.standoff2_v1.2.0_und3fined.ipa, ~1.95 GB) from decrypt.day.
+
+Drives a real Chromium (Playwright) through the free-download dialog:
+  "Download for free" -> non-premier "Download" -> "Get download link" ->
+  "Download" (captures the signed URL from window.open) -> downloads it.
+
+Usage: fetch_decrypt_day.py output.ipa
+Exit code 0 only when the IPA was downloaded and looks like a zip/IPA.
+"""
+import os
+import sys
+import time
+import urllib.request
+
+APP_URL = "https://decrypt.day/app/id1359706682"
+UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+      "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
+MIN_BYTES = 500 * 1024 * 1024
+
+
+def log(*a):
+    print("[decrypt.day]", *a, flush=True)
+
+
+def get_signed_url():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        launch_kwargs = dict(
+            headless=True,
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+            ],
+            ignore_default_args=["--enable-automation"],
+        )
+        try:
+            # Full Chromium in new-headless mode is less likely to be challenged.
+            browser = p.chromium.launch(channel="chromium", **launch_kwargs)
+        except Exception:
+            browser = p.chromium.launch(**launch_kwargs)
+        ctx = browser.new_context(
+            user_agent=UA,
+            viewport={"width": 390, "height": 844},
+            locale="ru-RU",
+            timezone_id="Europe/Moscow",
+            is_mobile=True,
+            has_touch=True,
+            device_scale_factor=3,
+        )
+        ctx.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.__dcOpened = [];
+            window.open = function(u) {
+                window.__dcOpened.push(String(u));
+                return null;
+            };
+        """)
+        page = ctx.new_page()
+        page.set_default_timeout(60000)
+
+        log("opening", APP_URL)
+        page.goto(APP_URL, wait_until="domcontentloaded", timeout=90000)
+        page.wait_for_timeout(2500)
+
+        free_btn = page.locator("button.download-btn").first
+        free_btn.wait_for(state="visible", timeout=30000)
+        free_btn.click(force=True)
+        log("download dialog opened")
+
+        item_btn = page.locator(
+            ".download-list .item:not(.item-premier) button.download").first
+        item_btn.wait_for(state="visible", timeout=30000)
+        item_btn.click(force=True)
+        page.wait_for_url("**/dl/**", timeout=45000)
+        log("download page:", page.url)
+
+        deadline = time.time() + 120
+        clicked_get = False
+        clicks = 0
+        while time.time() < deadline:
+            opened = page.evaluate("window.__dcOpened || []")
+            if opened:
+                browser.close()
+                return opened[0]
+            btn = page.locator("button.btn-download").first
+            if btn.count() > 0:
+                txt = (btn.inner_text() or "").strip()
+                enabled = btn.is_enabled()
+                if enabled and "Get download link" in txt and not clicked_get:
+                    btn.click(force=True)
+                    clicked_get = True
+                    log("clicked 'Get download link'")
+                elif enabled and txt.startswith("Download") and clicked_get and clicks < 5:
+                    clicks += 1
+                    btn.click(force=True)
+                    log("clicked 'Download'")
+                    page.wait_for_timeout(2500)
+                    continue
+            page.wait_for_timeout(1500)
+
+        try:
+            text = page.locator("body").inner_text()[:1500].replace("\n", " | ")
+            log("page text:", text)
+            page.screenshot(path="decrypt_day_error.png")
+        except Exception as e:
+            log("diagnostics failed:", repr(e))
+        browser.close()
+        return None
+
+
+def download(url, out):
+    log("signed URL:", url[:140] + ("..." if len(url) > 140 else ""))
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Referer": "https://decrypt.day/",
+    })
+    done = 0
+    last_report = 0
+    with urllib.request.urlopen(req, timeout=120) as r, open(out, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        if total:
+            log(f"size: {total / 1048576:.0f} MiB")
+        while True:
+            chunk = r.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if done - last_report >= 200 * 1024 * 1024:
+                last_report = done
+                if total:
+                    log(f"{done / 1048576:.0f} / {total / 1048576:.0f} MiB")
+                else:
+                    log(f"{done / 1048576:.0f} MiB")
+    log(f"downloaded {done} bytes")
+    if done < MIN_BYTES:
+        raise RuntimeError(f"file is too small ({done} bytes)")
+    with open(out, "rb") as f:
+        head = f.read(4)
+    if head[:2] != b"PK":
+        log("WARNING: file does not start with a zip signature:", head)
+        raise RuntimeError("downloaded file is not an IPA/zip")
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else "source.ipa"
+    if os.path.exists(out):
+        os.remove(out)
+    url = None
+    for attempt in (1, 2):
+        try:
+            log(f"attempt {attempt}/2")
+            url = get_signed_url()
+        except Exception as e:
+            log("attempt failed:", repr(e))
+            url = None
+        if url:
+            break
+        time.sleep(5)
+    if not url:
+        log("no signed URL (Turnstile or daily limit)")
+        return 1
+    try:
+        download(url, out)
+    except Exception as e:
+        log("download failed:", repr(e))
+        try:
+            if os.path.exists(out):
+                os.remove(out)
+        except OSError:
+            pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -52,6 +52,11 @@ fi
 [ -n "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
 echo "    load command -> $(basename "$TARGET_BIN")"
 insert_dylib "@executable_path/Frameworks/$DYLIB_NAME" "$TARGET_BIN" --inplace --all-yes
+if ! otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
+    echo "ERROR: insert_dylib did not add the load command" >&2
+    exit 1
+fi
+echo "    verified load command: $(otool -L "$TARGET_BIN" | grep "$DYLIB_NAME" | head -1 | awk '{print $1}')"
 
 # Sideload tools re-sign the app themselves; the copy we ship stays valid for
 # TrollStore / ad-hoc installs.

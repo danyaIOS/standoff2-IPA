@@ -59,9 +59,12 @@ Workflow **Build dclient (Standoff 2 IPA + dylib)** (`.github/workflows/build.ym
      Actions → Variables);
    - `.ipa`-ассет любого релиза, имя которого не начинается с `dclient` /
      `DanyaCheat` (например, `source.ipa` или `Standoff2_1.2.0.ipa`);
-   - `scripts/fetch_decrypt_day.sh` — best-effort попытка скачать
-     `com.axlebolt.standoff2_v1.2.0_und3fined.ipa` (1.95 ГБ) с decrypt.day
-     (бесплатная ссылка за Turnstile и дневным лимитом, поэтому может не сработать).
+   - `scripts/fetch_decrypt_day.py` — автоматическая попытка скачать
+     `com.axlebolt.standoff2_v1.2.0_und3fined.ipa` (1.95 ГБ) с decrypt.day через
+     Playwright/Chromium (кликает «Download for free» → бесплатный «Download» →
+     «Get download link» → «Download» и качает подписанную ссылку). Если бесплатная
+     ссылка упёрлась в дневной лимит или проверку — workflow всё равно завершится
+     с собранным `dclient.dylib` и предупреждением.
 3. `scripts/inject_ipa.sh` распаковывает IPA, кладёт dylib в
    `Standoff2.app/Frameworks/dclient.dylib`, добавляет `LC_LOAD_DYLIB` в
    `UnityFramework.framework/UnityFramework` через `insert_dylib`, подписывает
@@ -150,7 +153,7 @@ Workflow **Build dclient (Standoff 2 IPA + dylib)** (`.github/workflows/build.ym
 | `src/dumper.mm` | дамп классов il2cpp в буфер обмена |
 | `scripts/build_dylib.sh` | сборка `dclient.dylib` (arm64 + arm64e) |
 | `scripts/inject_ipa.sh` | вшивание dylib в IPA + ad-hoc подпись |
-| `scripts/fetch_decrypt_day.sh` | best-effort загрузка IPA с decrypt.day |
+| `scripts/fetch_decrypt_day.py` | автоматическая загрузка IPA с decrypt.day через Playwright |
 | `.github/workflows/build.yml` | CI: dylib + IPA + релиз |
 
 ## Ручная сборка (macOS/Theos)
