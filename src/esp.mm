@@ -13,33 +13,15 @@
 @end
 
 static UIFont* dcWatermarkFont(CGFloat size) {
-    if (@available(iOS 16.0, *)) {
-        if ([UIFont respondsToSelector:@selector(systemFontOfSize:weight:width:)]) {
-            UIFont* f = [UIFont systemFontOfSize:size weight:UIFontWeightBlack width:UIFontWidthExpanded];
-            if (f) return f;
-        }
-    }
     UIFont* f = [UIFont fontWithName:@"AvenirNext-Heavy" size:size];
-    return f ?: [UIFont systemFontOfSize:size weight:UIFontWeightBlack];
+    if (f) return f;
+    return [UIFont systemFontOfSize:size weight:UIFontWeightBlack];
 }
 
 @implementation DCWatermarkView {
     CAGradientLayer* _grad;
     CATextLayer* _text;
     CGFloat _fontSize;
-}
-
-- (NSAttributedString*)makeText {
-    UIFont* font = dcWatermarkFont(_fontSize);
-    NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
-    ps.alignment = NSTextAlignmentCenter;
-    return [[NSAttributedString alloc] initWithString:OBFNS("dclient")
-                                           attributes:@{
-        NSFontAttributeName: font,
-        NSKernAttributeName: @(1.6f),
-        NSForegroundColorAttributeName: [UIColor whiteColor],
-        NSParagraphStyleAttributeName: ps,
-    }];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -50,7 +32,7 @@ static UIFont* dcWatermarkFont(CGFloat size) {
         self.userInteractionEnabled = NO;
         self.clipsToBounds = NO;
 
-        _fontSize = 15.0f;
+        _fontSize = 17.0f;
         _grad = [CAGradientLayer layer];
         _grad.colors = @[
             (__bridge id)[UIColor colorWithWhite:0.16f alpha:0.95].CGColor,
@@ -64,8 +46,14 @@ static UIFont* dcWatermarkFont(CGFloat size) {
         [self.layer addSublayer:_grad];
 
         _text = [CATextLayer layer];
-        _text.string = [self makeText];
+        _text.string = OBFNS("dclient");
+        UIFont* font = dcWatermarkFont(_fontSize);
+        _text.font = (__bridge CFTypeRef)font.fontName;
+        _text.fontSize = _fontSize;
+        _text.foregroundColor = [UIColor whiteColor].CGColor;
         _text.alignmentMode = kCAAlignmentCenter;
+        _text.wrapped = NO;
+        _text.truncationMode = kCATruncationNone;
         _text.contentsScale = [UIScreen mainScreen].scale;
         _text.frame = self.bounds;
         _grad.mask = _text;
@@ -79,7 +67,8 @@ static UIFont* dcWatermarkFont(CGFloat size) {
     [CATransaction setDisableActions:YES];
     _grad.frame = self.bounds;
     UIFont* font = dcWatermarkFont(_fontSize);
-    CGFloat lineH = font.lineHeight + 2.0f;
+    CGFloat lineH = ceil(font.ascender - font.descender + font.leading) + 2.0f;
+    _text.fontSize = _fontSize;
     _text.frame = CGRectMake(0.0f, roundf((self.bounds.size.height - lineH) * 0.5f),
                              self.bounds.size.width, lineH);
     _text.contentsScale = [UIScreen mainScreen].scale;
@@ -207,13 +196,13 @@ static UIFont* dcWatermarkFont(CGFloat size) {
 
     if (!gCfg.esp) return;
 
-    const float maxDist = gCfg.espDistanceLimit > 1.0f ? gCfg.espDistanceLimit : 1.0f;
+    const float maxDist = 250.0f;
 
     CGContextSetShouldAntialias(ctx, YES);
 
     for (const Entity& e : gEntities) {
         if (!e.alive || !e.onScreen) continue;
-        if (e.dist > gCfg.espDistanceLimit) continue;
+        if (e.dist > maxDist) continue;
 
         const float h = e.feetScreen.y - e.headScreen.y;
         if (h < 5.0f) continue;
@@ -341,6 +330,83 @@ static DCWatermarkView* gMark   = nil;
 static CADisplayLink*   gLink   = nil;
 static double           gLast   = 0.0;
 
+// Touch monitors attached to the game's own window (gesture recognizers, no
+// method swizzling): a double tap with three fingers opens the menu, and a
+// finger held anywhere marks "firing" for Fire Only aim.
+@interface DCTouchMonitor : NSObject <UIGestureRecognizerDelegate>
+@end
+
+@implementation DCTouchMonitor
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)other {
+    return YES;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer*)other {
+    return NO;
+}
+
+- (void)onThreeTap:(UITapGestureRecognizer*)g {
+    if (g.state == UIGestureRecognizerStateEnded) {
+        menu::openFromTripleTap();
+    }
+}
+
+- (void)onPress:(UILongPressGestureRecognizer*)g {
+    switch (g.state) {
+        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateChanged:
+            gFiring.store(true);
+            break;
+        default:
+            gFiring.store(false);
+            break;
+    }
+}
+
+@end
+
+static DCTouchMonitor* gTouch = nil;
+static __weak UIWindow* gTouchWindow = nil;
+
+static void dc_attachTouchMonitors(void) {
+    UIWindow* gw = esp::gameWindow();
+    if (!gw) return;
+    if (gTouch && gTouchWindow == gw) return;
+    if (!gTouch) gTouch = [[DCTouchMonitor alloc] init];
+    if (gTouchWindow && gTouchWindow != gw) {
+        NSMutableArray<UIGestureRecognizer*>* toRemove = [NSMutableArray array];
+        for (UIGestureRecognizer* r in gTouchWindow.gestureRecognizers) {
+            if (r.delegate == (id<UIGestureRecognizerDelegate>)gTouch) [toRemove addObject:r];
+        }
+        for (UIGestureRecognizer* r in toRemove) [gTouchWindow removeGestureRecognizer:r];
+    }
+
+    UITapGestureRecognizer* tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:gTouch action:@selector(onThreeTap:)];
+    tap.numberOfTouchesRequired = 3;
+    tap.numberOfTapsRequired = 2;
+    tap.cancelsTouchesInView = NO;
+    tap.delaysTouchesBegan = NO;
+    tap.delaysTouchesEnded = NO;
+    tap.delegate = gTouch;
+    [gw addGestureRecognizer:tap];
+
+    UILongPressGestureRecognizer* press =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:gTouch action:@selector(onPress:)];
+    press.minimumPressDuration = 0.0;
+    press.allowableMovement = 10000.0;
+    press.numberOfTouchesRequired = 1;
+    press.cancelsTouchesInView = NO;
+    press.delaysTouchesBegan = NO;
+    press.delaysTouchesEnded = NO;
+    press.delegate = gTouch;
+    [gw addGestureRecognizer:press];
+
+    gTouchWindow = gw;
+}
+
 @interface DCFrameTicker : NSObject
 @end
 
@@ -355,7 +421,7 @@ static double           gLast   = 0.0;
 
     static unsigned frame = 0;
     frame++;
-    if ((frame % 20u) == 0u) antiban::tick();
+    if ((frame % 15u) == 0u) dc_attachTouchMonitors();
     if ((frame % 30u) == 0u) {
         key::tick();
         if (!key::active() && !menu::lockVisible()) menu::showLock(nullptr);
@@ -434,6 +500,7 @@ static void dc_createOverlay(void) {
     w.hidden = NO;
     gWindow = w;
 
+    dc_attachTouchMonitors();
     dc_startDisplayLink();
 
     key::tick();

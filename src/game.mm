@@ -617,8 +617,11 @@ Quat rotationTo(const Vec3& from, const Vec3& to) {
 }
 
 void tick() {
-    screenScale();
     gEntities.clear();
+    // With everything switched off the game is not touched at all: no managed
+    // calls, no allocations, nothing for the anti-cheat to notice.
+    if (!gCfg.esp && !gCfg.aimbot && !gCfg.silentAim && !gCfg.rage && !gCfg.noRecoil) return;
+    screenScale();
 
     if (!R.resolved) {
         resolveLocked();

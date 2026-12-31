@@ -17,11 +17,11 @@
 
 static const CGFloat kAspect = 4.0f / 3.0f;
 
-static UIColor* dcAccent(void)  { return [UIColor colorWithWhite:0.72f alpha:1.0f]; }
-static UIColor* dcAccent2(void) { return [UIColor colorWithWhite:0.92f alpha:1.0f]; }
-static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.96f alpha:1.0f]; }
-static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.52f alpha:1.0f]; }
-static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.14f]; }
+static UIColor* dcAccent(void)  { return [UIColor colorWithWhite:0.82f alpha:1.0f]; }
+static UIColor* dcAccent2(void) { return [UIColor colorWithWhite:0.98f alpha:1.0f]; }
+static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.97f alpha:1.0f]; }
+static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.56f alpha:1.0f]; }
+static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.09f]; }
 
 // Writes the text to the clipboard and opens the system share sheet on top of
 // the overlay, so the value can also be copied or sent from there.
@@ -342,6 +342,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) CAShapeLayer* rimMask;
 @property (nonatomic, strong) UIView* dragHandle;
 @property (nonatomic, strong) UIView* content;
+@property (nonatomic, strong) UIView* tabIndicator;
 @property (nonatomic, strong) NSArray<DCPanelPage*>* pages;
 @property (nonatomic, strong) NSArray<UIView*>* tabViews;
 @property (nonatomic, strong) NSArray<UIView*>* tabIcons;
@@ -432,6 +433,17 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (BOOL)textFieldShouldReturn:(UITextField*)textField {
     [textField resignFirstResponder];
     return YES;
+}
+
+- (void)textFieldDidBeginEditing:(UITextField*)textField {
+    // Our overlay window only needs to be key while the keyboard is up.
+    UIWindow* w = esp::window();
+    if (w && !w.isKeyWindow) [w makeKeyWindow];
+}
+
+- (void)textFieldDidEndEditing:(UITextField*)textField {
+    UIWindow* gw = esp::gameWindow();
+    if (gw) [gw makeKeyWindow];
 }
 
 #pragma mark - Building blocks
@@ -581,6 +593,18 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     return c;
 }
 
+- (UIView*)sectionCard:(NSString*)title {
+    UIView* v = [[UIView alloc] init];
+    v.tag = 110;
+    v.backgroundColor = [UIColor clearColor];
+    UILabel* l = [[UILabel alloc] init];
+    l.tag = 5;
+    l.text = title;
+    l.textColor = dcAccent2();
+    [v addSubview:l];
+    return v;
+}
+
 - (UIView*)inputCard:(NSString*)title placeholder:(NSString*)ph text:(NSString*)text {
     UIView* c = [self card];
     c.tag = 108;
@@ -642,6 +666,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (DCPanelPage*)buildESP {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
+    [self addCard:[self sectionCard:OBFNS("Visuals")] to:pg right:NO h:16.0f];
+
     UIView* c1 = [self switchCard:OBFNS("ESP") icon:@"eye.fill" on:gCfg.esp action:@selector(onESP:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
     [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.esp; }];
@@ -657,14 +683,6 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIView* c4 = [self switchCard:OBFNS("Skeleton") icon:@"figure.stand" on:gCfg.espSkeleton action:@selector(onSkeleton:)];
     [self addCard:c4 to:pg right:NO h:38.0f];
     [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.espSkeleton; }];
-
-    UIView* dist = [self sliderCard:OBFNS("Distance") min:50 max:350 value:gCfg.espDistanceLimit action:@selector(onDistance:)];
-    self.distValue = (UILabel*)[dist viewWithTag:4];
-    self.distValue.text = [NSString stringWithFormat:@"%.0f m", gCfg.espDistanceLimit];
-    [self syncSlider:dist block:^(UISlider* s) {
-        if (fabsf(s.value - gCfg.espDistanceLimit) > 0.6f) s.value = gCfg.espDistanceLimit;
-    }];
-    [self addCard:dist to:pg right:NO h:56.0f];
 
     UIView* c5 = [self switchCard:OBFNS("Health") icon:@"heart.fill" on:gCfg.espHealth action:@selector(onHealth:)];
     [self addCard:c5 to:pg right:YES h:38.0f];
@@ -691,6 +709,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 - (DCPanelPage*)buildAIM {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    [self addCard:[self sectionCard:OBFNS("Aim Bot")] to:pg right:NO h:16.0f];
 
     UIView* c1 = [self switchCard:OBFNS("Aim Bot") icon:@"scope" on:gCfg.aimbot action:@selector(onAimbot:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
@@ -726,7 +746,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self syncSlider:fov block:^(UISlider* s) {
         if (fabsf(s.value - gCfg.aimFov) > 0.6f) s.value = gCfg.aimFov;
     }];
-    [self addCard:fov to:pg right:YES h:56.0f];
+    [self addCard:fov to:pg right:YES h:50.0f];
 
     UIView* smooth = [self sliderCard:OBFNS("Aim Speed") min:1 max:16 value:gCfg.aimSmooth action:@selector(onSmooth:)];
     self.speedValue = (UILabel*)[smooth viewWithTag:4];
@@ -734,7 +754,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self syncSlider:smooth block:^(UISlider* s) {
         if (fabsf(s.value - gCfg.aimSmooth) > 0.2f) s.value = gCfg.aimSmooth;
     }];
-    [self addCard:smooth to:pg right:YES h:56.0f];
+    [self addCard:smooth to:pg right:YES h:50.0f];
 
     UIView* miss = [self sliderCard:OBFNS("Miss Chance") min:0 max:30 value:gCfg.missChance * 100.0f action:@selector(onMiss:)];
     self.missValue = (UILabel*)[miss viewWithTag:4];
@@ -742,13 +762,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self syncSlider:miss block:^(UISlider* s) {
         if (fabsf(s.value - gCfg.missChance * 100.0f) > 0.6f) s.value = gCfg.missChance * 100.0f;
     }];
-    [self addCard:miss to:pg right:YES h:56.0f];
+    [self addCard:miss to:pg right:YES h:50.0f];
 
     return pg;
 }
 
 - (DCPanelPage*)buildRAGE {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    [self addCard:[self sectionCard:OBFNS("Rage")] to:pg right:NO h:16.0f];
 
     UIView* c1 = [self switchCard:OBFNS("Rage Mode") icon:@"flame.fill" on:gCfg.rage action:@selector(onRage:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
@@ -760,10 +782,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self syncSlider:rf block:^(UISlider* s) {
         if (fabsf(s.value - gCfg.rageFov) > 0.6f) s.value = gCfg.rageFov;
     }];
-    [self addCard:rf to:pg right:NO h:56.0f];
+    [self addCard:rf to:pg right:NO h:50.0f];
 
     [self addCard:[self infoCard:OBFNS("Rage Mode snaps instantly inside Rage FOV and ignores Humanize / reaction delay.")]
-                to:pg right:NO h:120.0f];
+                to:pg right:NO h:96.0f];
 
     [self addCard:[self statusCard] to:pg right:YES h:120.0f];
 
@@ -772,6 +794,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 - (DCPanelPage*)buildDEVICE {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    [self addCard:[self sectionCard:OBFNS("Device")] to:pg right:NO h:16.0f];
 
     UIView* battery = [self valueCard:OBFNS("Battery") value:OBFNS("--")];
     self.batteryValue = (UILabel*)[battery viewWithTag:6];
@@ -810,30 +834,30 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     idBtn.titleLabel.font = [UIFont systemFontOfSize:8.0f weight:UIFontWeightBold];
     [idBtn addTarget:self action:@selector(onCopyDeviceId:) forControlEvents:UIControlEventTouchUpInside];
     [idCard addSubview:idBtn];
-    [self addCard:idCard to:pg right:NO h:56.0f];
+    [self addCard:idCard to:pg right:NO h:50.0f];
 
     // Key generator (for the owner: make a key for any device id)
     UIView* genInput = [self inputCard:OBFNS("Device ID for key")
                            placeholder:OBFNS("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX")
                                   text:[NSString stringWithUTF8String:key::deviceId().c_str()]];
     self.genDeviceField = (UITextField*)[genInput viewWithTag:6];
-    [self addCard:genInput to:pg right:YES h:56.0f];
+    [self addCard:genInput to:pg right:YES h:50.0f];
 
     UIView* days = [self sliderCard:OBFNS("Days") min:1 max:365 value:30 action:@selector(onGenDays:)];
     self.genDaysValue = (UILabel*)[days viewWithTag:4];
     self.genDaysValue.text = @"30 d";
     self.genDaysSlider = (UISlider*)[days viewWithTag:3];
-    [self addCard:days to:pg right:YES h:56.0f];
+    [self addCard:days to:pg right:YES h:50.0f];
 
     [self addCard:[self actionCard:OBFNS("Generate Key") action:@selector(onGenerateKey)]
-                to:pg right:YES h:38.0f];
+                to:pg right:YES h:34.0f];
 
     UIView* keyOut = [self valueCard:OBFNS("Key for device") value:@""];
     self.genKeyLabel = (UILabel*)[keyOut viewWithTag:6];
-    [self addCard:keyOut to:pg right:YES h:56.0f];
+    [self addCard:keyOut to:pg right:YES h:50.0f];
 
     [self addCard:[self actionCard:OBFNS("Copy Key") action:@selector(onCopyGeneratedKey)]
-                to:pg right:YES h:38.0f];
+                to:pg right:YES h:34.0f];
 
     return pg;
 }
@@ -940,11 +964,20 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.rimMask = mask;
 
     // --- header ----------------------------------------------------------
-    UIImageView* logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"drop.fill"]];
+    UIView* logo = [[UIView alloc] init];
     logo.tag = 30;
-    logo.tintColor = dcAccent2();
-    logo.contentMode = UIViewContentModeScaleAspectFit;
+    logo.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.14f];
+    logo.layer.borderWidth = 0.8f;
+    logo.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.28f].CGColor;
+    logo.layer.cornerCurve = kCACornerCurveContinuous;
     [p addSubview:logo];
+
+    UILabel* logoText = [[UILabel alloc] init];
+    logoText.tag = 37;
+    logoText.text = OBFNS("dc");
+    logoText.textAlignment = NSTextAlignmentCenter;
+    logoText.textColor = dcAccent2();
+    [logo addSubview:logoText];
 
     UILabel* title = [[UILabel alloc] init];
     title.tag = 31;
@@ -954,8 +987,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UILabel* ver = [[UILabel alloc] init];
     ver.tag = 33;
-    ver.text = OBFNS("STANDOFF 2 · 1.2.0");
-    ver.textAlignment = NSTextAlignmentRight;
+    ver.text = OBFNS("STANDOFF 2");
+    ver.textAlignment = NSTextAlignmentLeft;
     ver.textColor = dcDim();
     [p addSubview:ver];
 
@@ -972,23 +1005,28 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIButton* close = [UIButton buttonWithType:UIButtonTypeCustom];
     close.tag = 32;
-    close.backgroundColor = [UIColor colorWithWhite:0.20f alpha:1.0f];
-    close.layer.borderWidth = 0.8f;
-    close.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.30f].CGColor;
+    close.backgroundColor = [UIColor clearColor];
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    close.tintColor = [UIColor whiteColor];
+    close.tintColor = dcAccent();
     [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
     [p addSubview:close];
 
     // --- tab strip -------------------------------------------------------
     UIView* tabs = [[UIView alloc] init];
     tabs.tag = 34;
-    tabs.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.32f];
-    tabs.layer.cornerRadius = 10.0f;
+    tabs.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.42f];
+    tabs.layer.cornerRadius = 12.0f;
     tabs.layer.cornerCurve = kCACornerCurveContinuous;
     tabs.layer.borderWidth = 0.6f;
-    tabs.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.09f].CGColor;
+    tabs.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.08f].CGColor;
     [p addSubview:tabs];
+
+    UIView* indicator = [[UIView alloc] init];
+    indicator.backgroundColor = dcAccent2();
+    indicator.layer.cornerRadius = 1.0f;
+    indicator.userInteractionEnabled = NO;
+    [tabs addSubview:indicator];
+    self.tabIndicator = indicator;
 
     NSArray<NSArray<NSString*>*>* defs = @[
         @[OBFNS("ESP"),    @"eye.fill"],
@@ -1073,11 +1111,33 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         UIView* tv = self.tabViews[i];
         UIImageView* ti = (UIImageView*)self.tabIcons[i];
         UILabel* tl = (UILabel*)[tv viewWithTag:21];
-        tv.backgroundColor = sel ? [UIColor colorWithWhite:1.0f alpha:0.15f] : [UIColor clearColor];
+        tv.backgroundColor = sel ? [UIColor colorWithWhite:1.0f alpha:0.13f] : [UIColor clearColor];
         tv.layer.cornerRadius = 8.0f;
         tv.layer.cornerCurve = kCACornerCurveContinuous;
         ti.tintColor = sel ? dcAccent2() : dcDim();
         tl.textColor = sel ? dcText() : dcDim();
+    }
+
+    if (self.tabIndicator && idx >= 0 && idx < (NSInteger)self.tabViews.count) {
+        UIView* tv = self.tabViews[idx];
+        UIView* tabs = tv.superview;
+        if (tabs) {
+            CGRect f = CGRectMake(tv.center.x - tv.bounds.size.width * 0.24f,
+                                  tabs.bounds.size.height - 3.5f,
+                                  tv.bounds.size.width * 0.48f, 2.0f);
+            if (animated) {
+                [UIView animateWithDuration:0.3
+                                      delay:0.0
+                     usingSpringWithDamping:0.78
+                      initialSpringVelocity:0.4
+                                    options:UIViewAnimationOptionBeginFromCurrentState |
+                                            UIViewAnimationOptionAllowUserInteraction
+                                 animations:^{ self.tabIndicator.frame = f; }
+                                 completion:nil];
+            } else {
+                self.tabIndicator.frame = f;
+            }
+        }
     }
 
     if (animated && self.visible) [self refreshStatus];
@@ -1137,7 +1197,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     const CGFloat W = pb.size.width;
     const CGFloat H = pb.size.height;
     const CGFloat pad = 10.0f * s;
-    const CGFloat headerH = 34.0f * s;
+    const CGFloat headerH = 40.0f * s;
     const CGFloat tabsH = 30.0f * s;
     const CGFloat gap = 8.0f * s;
     const CGFloat corner = 22.0f * s;
@@ -1168,16 +1228,21 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIView* content = [self.panel viewWithTag:35];
     UIView* handle = self.dragHandle;
 
-    logo.frame = CGRectMake(pad + 2.0f * s, pad + (headerH - 18.0f * s) * 0.5f, 18.0f * s, 18.0f * s);
-    title.font = [UIFont systemFontOfSize:15.5f * s weight:UIFontWeightHeavy];
-    title.frame = CGRectMake(pad + 25.0f * s, pad, 240.0f * s, headerH);
-    close.frame = CGRectMake(W - pad - 28.0f * s, pad + (headerH - 28.0f * s) * 0.5f, 28.0f * s, 28.0f * s);
-    close.layer.cornerRadius = 14.0f * s;
-    ver.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightSemibold];
-    ver.frame = CGRectMake(CGRectGetMinX(close.frame) - 8.0f * s - 90.0f * s, pad, 90.0f * s, headerH);
+    const CGFloat logoSize = 24.0f * s;
+    logo.frame = CGRectMake(pad + 2.0f * s, pad + 1.0f * s, logoSize, logoSize);
+    logo.layer.cornerRadius = 7.0f * s;
+    UILabel* logoText = (UILabel*)[logo viewWithTag:37];
+    logoText.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBlack];
+    logoText.frame = logo.bounds;
+    title.font = [UIFont systemFontOfSize:14.5f * s weight:UIFontWeightHeavy];
+    title.frame = CGRectMake(pad + 32.0f * s, pad - 0.5f * s, 240.0f * s, 20.0f * s);
+    close.frame = CGRectMake(W - pad - 26.0f * s, pad + (logoSize - 26.0f * s) * 0.5f, 26.0f * s, 26.0f * s);
+    close.layer.cornerRadius = 13.0f * s;
+    ver.font = [UIFont systemFontOfSize:7.0f * s weight:UIFontWeightBold];
+    ver.frame = CGRectMake(pad + 32.5f * s, pad + 18.0f * s, 140.0f * s, 11.0f * s);
 
-    const CGFloat tabsY = pad + headerH + 2.0f * s;
-    handle.frame = CGRectMake(0.0f, 0.0f, CGRectGetMinX(close.frame) - 4.0f * s, tabsY);
+    const CGFloat tabsY = pad + headerH + 1.0f * s;
+    handle.frame = CGRectMake(0.0f, 0.0f, W, pad + headerH + 2.0f * s);
     tabs.frame = CGRectMake(pad, tabsY, W - pad * 2.0f, tabsH);
 
     const NSInteger n = (NSInteger)self.tabViews.count;
@@ -1186,23 +1251,28 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         for (NSInteger i = 0; i < n; i++) {
             UIView* tv = self.tabViews[i];
             tv.frame = CGRectMake(tw * (CGFloat)i + 3.0f * s, 3.0f * s,
-                                  tw - 6.0f * s, tabsH - 6.0f * s);
+                                  tw - 6.0f * s, tabsH - 7.0f * s);
             UIImageView* ti = (UIImageView*)self.tabIcons[i];
             UILabel* tl = (UILabel*)[tv viewWithTag:21];
             UIButton* tb = (UIButton*)[tv viewWithTag:100 + i];
-            ti.frame = CGRectMake((tv.bounds.size.width - 13.0f * s) * 0.5f,
-                                  2.5f * s, 13.0f * s, 13.0f * s);
-            tl.font = [UIFont systemFontOfSize:6.8f * s weight:UIFontWeightBold];
-            tl.frame = CGRectMake(0.0f, 15.5f * s, tv.bounds.size.width, 10.0f * s);
+            ti.frame = CGRectMake((tv.bounds.size.width - 12.0f * s) * 0.5f,
+                                  2.5f * s, 12.0f * s, 12.0f * s);
+            tl.font = [UIFont systemFontOfSize:6.5f * s weight:UIFontWeightBold];
+            tl.frame = CGRectMake(0.0f, 15.0f * s, tv.bounds.size.width, 9.0f * s);
             tb.frame = tv.bounds;
         }
+        const NSInteger cur = self.activeTab >= 0 ? self.activeTab : 0;
+        UIView* tv = self.tabViews[cur];
+        self.tabIndicator.frame = CGRectMake(tv.center.x - tv.bounds.size.width * 0.24f,
+                                             tabs.bounds.size.height - 3.5f,
+                                             tv.bounds.size.width * 0.48f, 2.0f);
     }
 
-    const CGFloat contentY = tabsY + tabsH + 6.0f * s;
+    const CGFloat contentY = tabsY + tabsH + 5.0f * s;
     content.frame = CGRectMake(pad, contentY, W - pad * 2.0f, H - contentY - pad);
     const CGFloat contentW = content.bounds.size.width;
     const CGFloat colW = (contentW - gap) * 0.5f;
-    const CGFloat cardGap = 6.0f * s;
+    const CGFloat cardGap = 5.0f * s;
 
     for (DCPanelPage* pg in self.pages) {
         pg.view.frame = content.bounds;
@@ -1246,11 +1316,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         ctl.center = CGPointMake(w - 9.0f * s - 51.0f * f * 0.5f, h * 0.5f);
     } else if (c.tag == 102) { // slider
         c.layer.cornerRadius = 10.0f * s;
-        lbl.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightSemibold];
-        lbl.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s - 58.0f * s, 18.0f * s);
-        val.font = [UIFont monospacedDigitSystemFontOfSize:10.5f * s weight:UIFontWeightBold];
-        val.frame = CGRectMake(w - 10.0f * s - 58.0f * s, 5.0f * s, 58.0f * s, 18.0f * s);
-        ctl.frame = CGRectMake(10.0f * s, 24.0f * s, w - 20.0f * s, 26.0f * s);
+        lbl.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightSemibold];
+        lbl.frame = CGRectMake(10.0f * s, 4.0f * s, w - 20.0f * s - 58.0f * s, 16.0f * s);
+        val.font = [UIFont monospacedDigitSystemFontOfSize:10.0f * s weight:UIFontWeightBold];
+        val.frame = CGRectMake(w - 10.0f * s - 58.0f * s, 4.0f * s, 58.0f * s, 16.0f * s);
+        ctl.frame = CGRectMake(10.0f * s, 20.0f * s, w - 20.0f * s, 24.0f * s);
+    } else if (c.tag == 110) { // section header
+        title.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(2.0f * s, 0.0f, w - 4.0f * s, h);
     } else if (c.tag == 103) { // status
         c.layer.cornerRadius = 10.0f * s;
         UILabel* st = (UILabel*)[c viewWithTag:6];
@@ -1262,11 +1335,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         m.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightMedium];
         m.frame = CGRectMake(10.0f * s, 37.0f * s, w - 20.0f * s, MAX(20.0f * s, h - 42.0f * s));
     } else if (c.tag == 104) { // action button
-        c.layer.cornerRadius = 10.0f * s;
+        c.layer.cornerRadius = 9.0f * s;
         UIButton* b = (UIButton*)ctl;
-        b.titleLabel.font = [UIFont systemFontOfSize:11.0f * s weight:UIFontWeightBold];
-        b.layer.cornerRadius = 8.0f * s;
-        b.frame = CGRectMake(6.0f * s, 5.0f * s, w - 12.0f * s, h - 10.0f * s);
+        b.titleLabel.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightBold];
+        b.layer.cornerRadius = 7.0f * s;
+        b.frame = CGRectMake(5.0f * s, 4.0f * s, w - 10.0f * s, h - 8.0f * s);
     } else if (c.tag == 105) { // info text
         c.layer.cornerRadius = 10.0f * s;
         info.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightMedium];
@@ -1290,9 +1363,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     } else if (c.tag == 108) { // input card
         c.layer.cornerRadius = 10.0f * s;
         title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
-        title.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s, 11.0f * s);
+        title.frame = CGRectMake(10.0f * s, 4.0f * s, w - 20.0f * s, 10.0f * s);
         value.font = [UIFont monospacedSystemFontOfSize:8.5f * s weight:UIFontWeightMedium];
-        value.frame = CGRectMake(8.0f * s, 18.0f * s, w - 16.0f * s, h - 23.0f * s);
+        value.frame = CGRectMake(8.0f * s, 16.0f * s, w - 16.0f * s, h - 21.0f * s);
         if ([value isKindOfClass:[UITextField class]]) {
             UITextField* tf = (UITextField*)value;
             tf.layer.cornerRadius = 6.0f * s;
@@ -1746,7 +1819,6 @@ void openFromTripleTap() {
             }
             [root addSubview:gMenuView];
         }
-        [esp::window() makeKeyWindow];
         [gMenuView showPanel];
     });
 }
@@ -1759,10 +1831,6 @@ void destroyIfClosed() {
     }
     [gMenuView removeFromSuperview];
     gMenuView = nil;
-    if (!gLockAlert) {
-        UIWindow* gw = esp::gameWindow();
-        if (gw) [gw makeKeyWindow];
-    }
 }
 
 } // namespace menu
