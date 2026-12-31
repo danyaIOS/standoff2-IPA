@@ -28,6 +28,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Quick download from .ipa_url
+        run: |
+          set -euo pipefail
+          mkdir -p cache
+          rm -f cache/source.ipa
+          if [ -s .ipa_url ]; then
+            URL="$(tr -d '\r\n' < .ipa_url)"
+            echo "Downloading source IPA from .ipa_url"
+            curl -fL --retry 2 --retry-delay 2 --connect-timeout 20 -o cache/source.ipa "$URL" || rm -f cache/source.ipa
+            if [ -s cache/source.ipa ]; then
+              ls -lh cache/source.ipa
+              file cache/source.ipa
+            fi
+          fi
+
       - name: Build insert_dylib
         run: |
           set -e
@@ -54,6 +69,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p cache
+          if [ -s cache/source.ipa ]; then
+            echo "Using source IPA downloaded from .ipa_url"
+            ls -lh cache/source.ipa
+            file cache/source.ipa
+            echo "have=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           rm -f cache/source.ipa
           url=""
           if [ -n "${INPUT_URL:-}" ]; then
