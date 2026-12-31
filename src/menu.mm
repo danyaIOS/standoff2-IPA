@@ -554,7 +554,6 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     close.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.35f].CGColor;
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
     close.tintColor = [UIColor whiteColor];
-    close.adjustsImageWhenHighlighted = NO;
     [close addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
     [p addSubview:close];
 

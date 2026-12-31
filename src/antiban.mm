@@ -155,8 +155,9 @@ static void handleTouchEndForTripleTap(UITouch* t) {
     }
     if (t.type != UITouchTypeDirect) return;
 
-    const CGPoint p = [t locationInWindow];
-    const CGPoint prev = [t previousLocationInWindow];
+    // nil view = touch coordinates in the window (the game's full-screen window).
+    const CGPoint p = [t locationInView:nil];
+    const CGPoint prev = [t previousLocationInView:nil];
     const CGFloat mvx = p.x - prev.x;
     const CGFloat mvy = p.y - prev.y;
     if (mvx * mvx + mvy * mvy > 24.0f * 24.0f) {
