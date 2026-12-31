@@ -79,6 +79,8 @@ void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const
     }
 }
 
+uintptr_t gSelfHeader = 0;
+
 const struct dyld_all_image_infos* allImageInfos() {
     typedef const struct dyld_all_image_infos* (*GetAII)(void);
     static GetAII fn = nullptr;
@@ -118,7 +120,6 @@ bool imageHiddenNow() {
     return true;
 }
 
-uintptr_t gSelfHeader = 0;
 bool gScrubbed = false;
 
 void scrubHeaders() {
