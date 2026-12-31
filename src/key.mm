@@ -133,10 +133,18 @@ std::string computeDeviceId() {
 }
 
 bool parseKey(const std::string& raw, uint32_t& expiryOut, std::string& expiryHexOut,
-              std::string& sigOut) {
+              std::string& sigOut, bool& universalOut) {
     std::string s = toUpper(trim(raw));
-    if (s.rfind("DCL-", 0) != 0) return false;
-    s = s.substr(4);
+    universalOut = false;
+    // "DCLU-" = universal key (works on any device), "DCL-" = device key.
+    if (s.rfind("DCLU-", 0) == 0) {
+        universalOut = true;
+        s = s.substr(5);
+    } else if (s.rfind("DCL-", 0) == 0) {
+        s = s.substr(4);
+    } else {
+        return false;
+    }
     // strip optional dashes/spaces
     std::string compact;
     for (char c : s) {
@@ -154,6 +162,36 @@ bool parseKey(const std::string& raw, uint32_t& expiryOut, std::string& expiryHe
     }
     expiryOut = v;
     return true;
+}
+
+// Validates the key string against this device (or the universal tag) and
+// returns its expiry time in unix seconds.
+bool verifyKey(const std::string& raw, double& expOut) {
+    uint32_t e = 0;
+    std::string eh, sig;
+    bool uni = false;
+    if (!parseKey(raw, e, eh, sig, uni)) return false;
+    uint8_t mac[32];
+    if (uni) signFor("UNIVERSAL", eh, mac);
+    else signFor(gDeviceId, eh, mac);
+    if (toUpper(sig) != toHex(mac, 8)) return false;
+    const double now = (double)time(nullptr);
+    if ((double)e <= now) return false;
+    expOut = (double)e;
+    return true;
+}
+
+std::string buildKey(int days, bool universal, const std::string& device) {
+    if (days < 1) return std::string();
+    double t = (double)time(nullptr) + (double)days * 86400.0;
+    uint32_t exp = (uint32_t)t;
+    char eh[16];
+    snprintf(eh, sizeof(eh), "%08X", exp);
+    std::string expiryHex(eh);
+    uint8_t mac[32];
+    if (universal) signFor("UNIVERSAL", expiryHex, mac);
+    else signFor(toUpper(trim(device)), expiryHex, mac);
+    return std::string(universal ? "DCLU-" : "DCL-") + expiryHex + "-" + toHex(mac, 8);
 }
 
 void refreshState() {
@@ -174,13 +212,8 @@ void init() {
     NSString* stored = [d stringForKey:OBFNS("licenseKey")];
     double exp = 0.0;
     if (stored && stored.length > 0) {
-        uint32_t e = 0;
-        std::string eh, sig;
-        if (parseKey(stored.UTF8String, e, eh, sig)) {
-            uint8_t mac[32];
-            signFor(gDeviceId, eh, mac);
-            if (toUpper(sig) == toHex(mac, 8)) exp = (double)e;
-        }
+        double e = 0.0;
+        if (verifyKey(stored.UTF8String, e)) exp = e;
     }
     gExpiry.store(exp, std::memory_order_release);
     refreshState();
@@ -205,29 +238,21 @@ std::string deviceId() {
 }
 
 std::string makeKey(const std::string& device, int days) {
-    std::string dev = toUpper(trim(device));
+    const std::string dev = toUpper(trim(device));
     if (dev.empty() || days < 1) return std::string();
-    double t = (double)time(nullptr) + (double)days * 86400.0;
-    uint32_t exp = (uint32_t)t;
-    char eh[16];
-    snprintf(eh, sizeof(eh), "%08X", exp);
-    std::string expiryHex(eh);
-    uint8_t mac[32];
-    signFor(dev, expiryHex, mac);
-    return "DCL-" + expiryHex + "-" + toHex(mac, 8);
+    return buildKey(days, false, dev);
+}
+
+std::string makeUniversalKey(int days) {
+    if (days < 1) return std::string();
+    return buildKey(days, true, std::string());
 }
 
 bool activate(const std::string& keyString) {
     if (!gInited) init();
-    uint32_t e = 0;
-    std::string eh, sig;
-    if (!parseKey(keyString, e, eh, sig)) return false;
-    uint8_t mac[32];
-    signFor(gDeviceId, eh, mac);
-    if (toUpper(sig) != toHex(mac, 8)) return false;
-    const double now = (double)time(nullptr);
-    if ((double)e <= now) return false;
-    gExpiry.store((double)e, std::memory_order_release);
+    double e = 0.0;
+    if (!verifyKey(keyString, e)) return false;
+    gExpiry.store(e, std::memory_order_release);
     refreshState();
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     [d setObject:[NSString stringWithUTF8String:trim(keyString).c_str()]

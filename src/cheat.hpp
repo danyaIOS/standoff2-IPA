@@ -120,6 +120,7 @@ namespace key {
     double      expiry();                     // unix seconds, 0 when none
     std::string deviceId();                   // stable per-device id (keychain)
     std::string makeKey(const std::string& device, int days);
+    std::string makeUniversalKey(int days);   // works on any device
     bool        activate(const std::string& keyString);
     void        clear();
 }

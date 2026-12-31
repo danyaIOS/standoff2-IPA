@@ -23,6 +23,23 @@ static UIColor* dcText(void)    { return [UIColor colorWithWhite:0.96f alpha:1.0
 static UIColor* dcDim(void)     { return [UIColor colorWithWhite:0.52f alpha:1.0f]; }
 static UIColor* dcBorder(void)  { return [UIColor colorWithWhite:1.0f alpha:0.14f]; }
 
+// Writes the text to the clipboard and opens the system share sheet on top of
+// the overlay, so the value can also be copied or sent from there.
+static void dcShareText(NSString* text, UIView* source) {
+    if (text.length == 0) return;
+    [UIPasteboard generalPasteboard].string = text;
+    UIWindow* ow = esp::window();
+    UIViewController* host = ow ? ow.rootViewController : nil;
+    if (!host || host.presentedViewController) return;
+    UIActivityViewController* av =
+        [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
+    if (av.popoverPresentationController && source) {
+        av.popoverPresentationController.sourceView = source;
+        av.popoverPresentationController.sourceRect = source.bounds;
+    }
+    [host presentViewController:av animated:YES completion:nil];
+}
+
 #pragma mark - System Liquid Glass (iOS 26+)
 
 static UIVisualEffect* dcSystemGlassEffect(void) {
@@ -232,7 +249,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         [copy setTitle:OBFNS("Copy device id") forState:UIControlStateNormal];
         [copy setTitleColor:dcAccent() forState:UIControlStateNormal];
         copy.titleLabel.font = [UIFont systemFontOfSize:10.0f weight:UIFontWeightSemibold];
-        [copy addTarget:self action:@selector(onCopyId) forControlEvents:UIControlEventTouchUpInside];
+        [copy addTarget:self action:@selector(onCopyId:) forControlEvents:UIControlEventTouchUpInside];
         [card addSubview:copy];
 
         UILabel* status = [[UILabel alloc] init];
@@ -275,10 +292,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.deviceLabel.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
 }
 
-- (void)onCopyId {
-    [UIPasteboard generalPasteboard].string =
-        [NSString stringWithUTF8String:key::deviceId().c_str()];
+- (void)onCopyId:(UIButton*)sender {
+    NSString* dev = [NSString stringWithUTF8String:key::deviceId().c_str()];
     self.statusLabel.text = OBFNS("Device id copied");
+    dcShareText(dev, sender);
 }
 
 - (void)onActivate {
@@ -791,7 +808,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [idBtn setTitle:OBFNS("Copy") forState:UIControlStateNormal];
     [idBtn setTitleColor:dcText() forState:UIControlStateNormal];
     idBtn.titleLabel.font = [UIFont systemFontOfSize:8.0f weight:UIFontWeightBold];
-    [idBtn addTarget:self action:@selector(onCopyDeviceId) forControlEvents:UIControlEventTouchUpInside];
+    [idBtn addTarget:self action:@selector(onCopyDeviceId:) forControlEvents:UIControlEventTouchUpInside];
     [idCard addSubview:idBtn];
     [self addCard:idCard to:pg right:NO h:56.0f];
 
@@ -1550,11 +1567,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.missValue.text = [NSString stringWithFormat:@"%.0f%%", roundf(s.value)];
 }
 
-- (void)onCopyDeviceId {
-    [UIPasteboard generalPasteboard].string =
-        [NSString stringWithUTF8String:key::deviceId().c_str()];
+- (void)onCopyDeviceId:(UIButton*)sender {
+    NSString* dev = [NSString stringWithUTF8String:key::deviceId().c_str()];
     self.statusLabel.text = OBFNS("device id copied");
     _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 2.0;
+    dcShareText(dev, sender);
 }
 
 - (void)onGenDays:(UISlider*)s {
@@ -1575,21 +1592,43 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.genKeyLabel.text = ks;
 }
 
-- (void)onCopyGeneratedKey {
+- (void)onCopyGeneratedKey:(UIButton*)sender {
     if (self.generatedKey.length == 0) return;
-    [UIPasteboard generalPasteboard].string = self.generatedKey;
     self.statusLabel.text = OBFNS("key copied");
     _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 2.0;
+    dcShareText(self.generatedKey, sender);
 }
 
 @end
 
 static DCGlassPanelView* gMenuView = nil;
-static DCLockView*        gLockView = nil;
+static UIAlertController* gLockAlert = nil;
 static CGPoint gMenuCenter = {0, 0};
 static bool    gMenuCenterSet = false;
 
 namespace menu {
+
+namespace {
+
+UIViewController* topGameController() {
+    UIWindow* gw = esp::gameWindow();
+    UIViewController* vc = gw ? gw.rootViewController : nil;
+    if (!vc) {
+        for (UIWindow* w in [UIApplication sharedApplication].windows) {
+            if (w != esp::window() && w.rootViewController) {
+                vc = w.rootViewController;
+                break;
+            }
+        }
+    }
+    int guard = 0;
+    while (vc.presentedViewController && guard++ < 8) {
+        vc = vc.presentedViewController;
+    }
+    return vc;
+}
+
+} // namespace
 
 void install() {
     // The panel is built lazily on the first open and torn down when closed.
@@ -1600,42 +1639,100 @@ bool isOpen() {
 }
 
 bool lockVisible() {
-    return gLockView != nil;
+    return gLockAlert != nil;
 }
 
+// Activation is done with a system alert presented on the game's own window:
+// it always receives touches and the keyboard, whatever happens to our overlay.
 void showLock(const char* message) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIView* root = esp::rootView();
-        if (!root) return;
-        if (!gLockView) {
-            gLockView = [[DCLockView alloc] initWithFrame:root.bounds];
-            gLockView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [root addSubview:gLockView];
-            [gLockView refresh];
+        if (gLockAlert) return;
+        UIViewController* host = topGameController();
+        if (!host || !host.view.window) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               if (!key::active() && !gLockAlert) menu::showLock(message);
+                           });
+            return;
         }
+
+        NSString* dev = [NSString stringWithUTF8String:key::deviceId().c_str()];
+        NSString* msg = [NSString stringWithFormat:
+            OBFNS("Device ID:\n%@\n\nВставь ключ (DCL-… для устройства или DCLU-… общий) и нажми «Войти». Либо нажми «Создать ключ»."),
+            dev ?: @"?"];
         if (message && *message) {
-            gLockView.statusLabel.text = [NSString stringWithUTF8String:message];
+            msg = [NSString stringWithFormat:@"%@\n\n%s", msg, message];
         }
-        [esp::window() makeKeyWindow];
+
+        UIAlertController* a =
+            [UIAlertController alertControllerWithTitle:OBFNS("dclient — ключ")
+                                                message:msg
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+            tf.placeholder = OBFNS("DCL-XXXXXXXX-XXXXXXXXXXXXXXXX");
+            tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+            tf.autocorrectionType = UITextAutocorrectionTypeNo;
+            tf.spellCheckingType = UITextSpellCheckingTypeNo;
+            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        }];
+
+        __weak UIAlertController* weakAlert = a;
+        [a addAction:[UIAlertAction actionWithTitle:OBFNS("Войти")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction* act) {
+            NSString* text = weakAlert.textFields.firstObject.text ?: @"";
+            gLockAlert = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (key::activate(text.UTF8String)) {
+                    menu::hideLock();
+                } else {
+                    menu::showLock("Неверный или просроченный ключ");
+                }
+            });
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:OBFNS("Создать ключ")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction* act) {
+            gLockAlert = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                std::string k = key::makeKey(key::deviceId(), 30);
+                if (!k.empty() && key::activate(k)) {
+                    menu::hideLock();
+                } else {
+                    menu::showLock("Не удалось создать ключ");
+                }
+            });
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:OBFNS("Копировать ID")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction* act) {
+            gLockAlert = nil;
+            [UIPasteboard generalPasteboard].string = dev ?: @"";
+            dispatch_async(dispatch_get_main_queue(), ^{
+                menu::showLock("Device ID скопирован");
+            });
+        }]];
+
+        gLockAlert = a;
+        [host presentViewController:a animated:YES completion:nil];
     });
 }
 
 void hideLock() {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gLockView) return;
-        [gLockView removeFromSuperview];
-        gLockView = nil;
-        if (!gMenuView || !gMenuView.visible) {
-            UIWindow* gw = esp::gameWindow();
-            if (gw) [gw makeKeyWindow];
+        UIAlertController* a = gLockAlert;
+        gLockAlert = nil;
+        if (a) {
+            UIViewController* p = a.presentingViewController;
+            if (p) [p dismissViewControllerAnimated:YES completion:nil];
         }
     });
 }
 
 void openFromTripleTap() {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!key::active() || gLockView) {
-            if (!key::active()) showLock(nullptr);
+        if (!key::active()) {
+            showLock(nullptr);
             return;
         }
         if (!gMenuView) {
@@ -1662,7 +1759,7 @@ void destroyIfClosed() {
     }
     [gMenuView removeFromSuperview];
     gMenuView = nil;
-    if (!gLockView) {
+    if (!gLockAlert) {
         UIWindow* gw = esp::gameWindow();
         if (gw) [gw makeKeyWindow];
     }
