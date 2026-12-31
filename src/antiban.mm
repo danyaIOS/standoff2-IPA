@@ -347,12 +347,113 @@ void locateByScan(uint32_t dyldIdx) {
     }
 }
 
+bool validateAllImagesStruct(uintptr_t addr, uintptr_t mainHdr, uintptr_t hdr1) {
+    struct dyld_all_image_infos tmp;
+    if (!readMem(addr, &tmp, sizeof(tmp))) return false;
+    if (!tmp.infoArray || tmp.infoArrayCount < 4 || tmp.infoArrayCount > 100000) return false;
+    if (tmp.version < 1 || tmp.version > 100) return false;
+    struct dyld_image_info e0, e1;
+    const uintptr_t arr = (uintptr_t)tmp.infoArray;
+    if (!readMem(arr, &e0, sizeof(e0))) return false;
+    if ((uintptr_t)e0.imageLoadAddress != mainHdr) return false;
+    if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) return false;
+    if ((uintptr_t)e1.imageLoadAddress != hdr1) return false;
+    gAllImages = (struct dyld_all_image_infos*)addr;
+    gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+    gInfoCount = &gAllImages->infoArrayCount;
+    return true;
+}
+
+void tryDlsymLocate() {
+    const uintptr_t mainHdr = (uintptr_t)_dyld_get_image_header(0);
+    const uintptr_t hdr1 = (uintptr_t)_dyld_get_image_header(1);
+    void* handles[4] = { RTLD_DEFAULT, nullptr, nullptr, nullptr };
+    int nh = 1;
+    void* h1 = dlopen("/usr/lib/system/libdyld.dylib", RTLD_LAZY);
+    if (h1) handles[nh++] = h1;
+    void* h2 = dlopen("/usr/lib/libdyld.dylib", RTLD_LAZY);
+    if (h2) handles[nh++] = h2;
+    for (int i = 0; i < nh && !gAllImages; i++) {
+        const char* dnames[] = { "_dyld_all_image_infos", "__dyld_all_image_infos",
+                                 "dyld_all_image_infos" };
+        for (const char* n : dnames) {
+            const void* p = dlsym(handles[i], n);
+            if (!p) continue;
+            if (validateAllImagesStruct((uintptr_t)p, mainHdr, hdr1)) {
+                gLocateMethod = "dlsym-data";
+                return;
+            }
+            uintptr_t ptr = 0;
+            if (readMem((uintptr_t)p, &ptr, sizeof(ptr)) &&
+                validateAllImagesStruct(ptr, mainHdr, hdr1)) {
+                gLocateMethod = "dlsym-ptr";
+                return;
+            }
+        }
+    }
+}
+
+void locateByAllImagesScan() {
+    const uint32_t n = _dyld_image_count();
+    if (n < 4) return;
+    const uintptr_t mainHdr = (uintptr_t)_dyld_get_image_header(0);
+    const uintptr_t hdr1 = (uintptr_t)_dyld_get_image_header(1);
+    for (uint32_t i = 0; i < n && !gAllImages; i++) {
+        const struct mach_header_64* hdr =
+            (const struct mach_header_64*)_dyld_get_image_header(i);
+        if (!hdr || hdr->magic != MH_MAGIC_64) continue;
+        if ((uintptr_t)hdr == gSelfHeader) continue;
+        const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+        uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
+        for (uint32_t c = 0; c < hdr->ncmds && !gAllImages; c++) {
+            const struct load_command* lc = (const struct load_command*)cur;
+            if (!lc || lc->cmdsize < 8) break;
+            if (lc->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+                const bool isData = strstr(seg->segname, "DATA") != nullptr ||
+                                    strncmp(seg->segname, "__AUTH", 6) == 0;
+                if (isData) {
+                    const uintptr_t segBase = (uintptr_t)(seg->vmaddr + slide);
+                    const size_t segSize = (size_t)seg->vmsize;
+                    if (segSize > 16 && segSize < 32 * 1024 * 1024) {
+                        for (size_t off = 0; off + 16 <= segSize; off += 8) {
+                            uint32_t ver = 0, cnt = 0;
+                            memcpy(&ver, (const void*)(segBase + off), 4);
+                            if (ver < 1 || ver > 100) continue;
+                            memcpy(&cnt, (const void*)(segBase + off + 4), 4);
+                            if (cnt != n) continue;
+                            uintptr_t arr = 0;
+                            memcpy(&arr, (const void*)(segBase + off + 8), 8);
+                            if (arr < 0x10000) continue;
+                            struct dyld_image_info e0, e1;
+                            if (!readMem(arr, &e0, sizeof(e0))) continue;
+                            if ((uintptr_t)e0.imageLoadAddress != mainHdr) continue;
+                            if (!readMem(arr + sizeof(struct dyld_image_info), &e1, sizeof(e1))) continue;
+                            if ((uintptr_t)e1.imageLoadAddress != hdr1) continue;
+                            gAllImages = (struct dyld_all_image_infos*)(segBase + off);
+                            gInfoArray = (struct dyld_image_info*)arr;
+                            gInfoCount = &gAllImages->infoArrayCount;
+                            gLocateMethod = "scan-all";
+                            break;
+                        }
+                    }
+                }
+            }
+            cur += lc->cmdsize;
+        }
+    }
+}
+
 void locateDyldInfo() {
     if (gAllImages) return;
     static CFAbsoluteTime lastTry = 0;
     const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (lastTry > 0 && now - lastTry < 2.0) return;
     lastTry = now;
+    tryDlsymLocate();
+    if (gAllImages) return;
+    locateByAllImagesScan();
+    if (gAllImages) return;
     const uint32_t n = _dyld_image_count();
     uint32_t dyldIdx = 0;
     for (uint32_t i = 1; i < n; i++) {
@@ -360,13 +461,13 @@ void locateDyldInfo() {
         if (!nm) continue;
         if (strstr(nm, "libdyld") || strstr(nm, "/dyld")) { dyldIdx = i; break; }
     }
-    if (dyldIdx == 0) {
-        gLocateMethod = "nodyld";
-        return;
+    if (dyldIdx != 0) {
+        locateByTrie(dyldIdx);
+        if (!gAllImages) locateByScan(dyldIdx);
     }
-    locateByTrie(dyldIdx);
-    if (!gAllImages) locateByScan(dyldIdx);
-    if (!gAllImages) gLocateMethod = "scanfail";
+    if (!gAllImages) {
+        gLocateMethod = dyldIdx ? "scanfail" : "nodyld";
+    }
 }
 
 void hideOwnImage() {
