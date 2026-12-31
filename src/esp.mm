@@ -149,19 +149,18 @@ static UIFont* dcWatermarkFont(CGFloat size) {
     }
 
     // Fallback stick figure built from the head / chest / feet points.
-    const Vec2 h = e.headScreen;
-    const Vec2 c = e.chestScreen;
-    const Vec2 f = e.feetScreen;
-    const CGFloat cx = (h.x + f.x) * 0.5f;
-    const CGFloat top = h.y;
-    const CGFloat bottom = f.y;
-    const CGFloat height = bottom - top;
+    const float hx = e.headScreen.x, hy = e.headScreen.y;
+    const float cx = (hx + e.feetScreen.x) * 0.5f;
+    const float top = hy;
+    const float bottom = e.feetScreen.y;
+    const float height = bottom - top;
     if (height < 6.0f) return;
-    const CGFloat halfW = MAX(w * 0.22f, 6.0f);
-    const CGFloat chestY = c.y;
-    const CGFloat pelvisY = chestY + (bottom - chestY) * 0.42f;
-    const CGFloat handsY = chestY + (bottom - chestY) * 0.20f;
+    const float halfW = fmaxf(w * 0.22f, 6.0f);
+    const float chestY = e.chestScreen.y;
+    const float pelvisY = chestY + (bottom - chestY) * 0.42f;
+    const float handsY = chestY + (bottom - chestY) * 0.20f;
 
+    Vec2 h = Vec2{hx, hy};
     Vec2 neck = Vec2{cx, top + height * 0.12f};
     Vec2 chest = Vec2{cx, chestY};
     Vec2 pelvis = Vec2{cx, pelvisY};
