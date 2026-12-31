@@ -84,7 +84,7 @@ namespace game {
 }
 
 namespace aim      { void tick(float dt); }
-namespace antiban  { void install(); }
+namespace antiban  { void install(); void tick(); }
 namespace menu {
     void install();
     bool isOpen();

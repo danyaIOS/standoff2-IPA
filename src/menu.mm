@@ -1,4 +1,5 @@
 #import "cheat.hpp"
+#import "obf.hpp"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
@@ -243,13 +244,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UILabel* t = [[UILabel alloc] init];
     t.tag = 5;
-    t.text = @"STATUS";
+    t.text = OBFNS("STATUS");
     t.textColor = dcAccent();
     [c addSubview:t];
 
     UILabel* s = [[UILabel alloc] init];
     s.tag = 6;
-    s.text = @"entities: 0 · waiting";
+    s.text = OBFNS("entities: 0 · waiting");
     s.textColor = dcText();
     s.adjustsFontSizeToFitWidth = YES;
     s.minimumScaleFactor = 0.7f;
@@ -258,7 +259,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UILabel* m = [[UILabel alloc] init];
     m.tag = 7;
-    m.text = @"waiting for game classes";
+    m.text = OBFNS("waiting for game classes");
     m.numberOfLines = 4;
     m.textColor = dcDim();
     [c addSubview:m];
@@ -319,40 +320,40 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (DCPanelPage*)buildRAGE {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
-    UIView* c1 = [self switchCard:@"Rage Mode" icon:@"flame.fill" on:gCfg.rage action:@selector(onRage:)];
+    UIView* c1 = [self switchCard:OBFNS("Rage Mode") icon:@"flame.fill" on:gCfg.rage action:@selector(onRage:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
     [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.rage; }];
 
-    UIView* c2 = [self switchCard:@"Aim Bot" icon:@"scope" on:gCfg.aimbot action:@selector(onAimbot:)];
+    UIView* c2 = [self switchCard:OBFNS("Aim Bot") icon:@"scope" on:gCfg.aimbot action:@selector(onAimbot:)];
     [self addCard:c2 to:pg right:NO h:38.0f];
     [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.aimbot; }];
 
-    UIView* c3 = [self switchCard:@"Silent Aim" icon:@"bolt.fill" on:gCfg.silentAim action:@selector(onSilent:)];
+    UIView* c3 = [self switchCard:OBFNS("Silent Aim") icon:@"bolt.fill" on:gCfg.silentAim action:@selector(onSilent:)];
     [self addCard:c3 to:pg right:NO h:38.0f];
     [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.silentAim; }];
 
-    UIView* c4 = [self switchCard:@"Aim Head" icon:@"person.fill" on:gCfg.aimHead action:@selector(onHead:)];
+    UIView* c4 = [self switchCard:OBFNS("Aim Head") icon:@"person.fill" on:gCfg.aimHead action:@selector(onHead:)];
     [self addCard:c4 to:pg right:NO h:38.0f];
     [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.aimHead; }];
 
-    UIView* c5 = [self switchCard:@"Fire Only" icon:@"hand.tap.fill" on:gCfg.aimOnFire action:@selector(onFireOnly:)];
+    UIView* c5 = [self switchCard:OBFNS("Fire Only") icon:@"hand.tap.fill" on:gCfg.aimOnFire action:@selector(onFireOnly:)];
     [self addCard:c5 to:pg right:NO h:38.0f];
     [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.aimOnFire; }];
 
-    UIView* c6 = [self switchCard:@"Humanize" icon:@"hand.raised.fill" on:gCfg.humanize action:@selector(onHumanize:)];
+    UIView* c6 = [self switchCard:OBFNS("Humanize") icon:@"hand.raised.fill" on:gCfg.humanize action:@selector(onHumanize:)];
     [self addCard:c6 to:pg right:YES h:38.0f];
     [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.humanize; }];
 
-    UIView* c7 = [self switchCard:@"Team Check" icon:@"person.2.fill" on:gCfg.teamCheck action:@selector(onTeamCheck:)];
+    UIView* c7 = [self switchCard:OBFNS("Team Check") icon:@"person.2.fill" on:gCfg.teamCheck action:@selector(onTeamCheck:)];
     [self addCard:c7 to:pg right:YES h:38.0f];
     [self syncSwitch:c7 block:^(UISwitch* s) { s.on = gCfg.teamCheck; }];
 
-    UIView* fov = [self sliderCard:@"FOV size" min:30 max:420 value:gCfg.aimFov action:@selector(onFov:)];
+    UIView* fov = [self sliderCard:OBFNS("FOV size") min:30 max:420 value:gCfg.aimFov action:@selector(onFov:)];
     self.fovValue = (UILabel*)[fov viewWithTag:4];
     self.fovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimFov];
     [self addCard:fov to:pg right:YES h:56.0f];
 
-    UIView* smooth = [self sliderCard:@"Aim speed" min:1 max:16 value:gCfg.aimSmooth action:@selector(onSmooth:)];
+    UIView* smooth = [self sliderCard:OBFNS("Aim speed") min:1 max:16 value:gCfg.aimSmooth action:@selector(onSmooth:)];
     self.smoothValue = (UILabel*)[smooth viewWithTag:4];
     self.smoothValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
     [self addCard:smooth to:pg right:YES h:56.0f];
@@ -363,31 +364,31 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (DCPanelPage*)buildESP {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
-    UIView* c1 = [self switchCard:@"ESP" icon:@"eye.fill" on:gCfg.esp action:@selector(onESP:)];
+    UIView* c1 = [self switchCard:OBFNS("ESP") icon:@"eye.fill" on:gCfg.esp action:@selector(onESP:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
     [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.esp; }];
 
-    UIView* c2 = [self switchCard:@"Box" icon:@"rectangle" on:gCfg.espBox action:@selector(onBox:)];
+    UIView* c2 = [self switchCard:OBFNS("Box") icon:@"rectangle" on:gCfg.espBox action:@selector(onBox:)];
     [self addCard:c2 to:pg right:NO h:38.0f];
     [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.espBox; }];
 
-    UIView* c3 = [self switchCard:@"Health" icon:@"heart.fill" on:gCfg.espHealth action:@selector(onHealth:)];
+    UIView* c3 = [self switchCard:OBFNS("Health") icon:@"heart.fill" on:gCfg.espHealth action:@selector(onHealth:)];
     [self addCard:c3 to:pg right:NO h:38.0f];
     [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.espHealth; }];
 
-    UIView* c4 = [self switchCard:@"Head Dot" icon:@"circle.fill" on:gCfg.espHeadDot action:@selector(onHeadDot:)];
+    UIView* c4 = [self switchCard:OBFNS("Head Dot") icon:@"circle.fill" on:gCfg.espHeadDot action:@selector(onHeadDot:)];
     [self addCard:c4 to:pg right:NO h:38.0f];
     [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.espHeadDot; }];
 
-    UIView* c5 = [self switchCard:@"Snapline" icon:@"line.diagonal" on:gCfg.espSnapline action:@selector(onSnapline:)];
+    UIView* c5 = [self switchCard:OBFNS("Snapline") icon:@"line.diagonal" on:gCfg.espSnapline action:@selector(onSnapline:)];
     [self addCard:c5 to:pg right:NO h:38.0f];
     [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.espSnapline; }];
 
-    UIView* c6 = [self switchCard:@"FOV Circle" icon:@"circle.dashed" on:gCfg.showFov action:@selector(onFovCircle:)];
+    UIView* c6 = [self switchCard:OBFNS("FOV Circle") icon:@"circle.dashed" on:gCfg.showFov action:@selector(onFovCircle:)];
     [self addCard:c6 to:pg right:YES h:38.0f];
     [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.showFov; }];
 
-    UIView* dist = [self sliderCard:@"Distance" min:50 max:350 value:gCfg.espDistanceLimit action:@selector(onDistance:)];
+    UIView* dist = [self sliderCard:OBFNS("Distance") min:50 max:350 value:gCfg.espDistanceLimit action:@selector(onDistance:)];
     self.distValue = (UILabel*)[dist viewWithTag:4];
     self.distValue.text = [NSString stringWithFormat:@"%.0f m", gCfg.espDistanceLimit];
     [self addCard:dist to:pg right:YES h:56.0f];
@@ -398,24 +399,24 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (DCPanelPage*)buildMISC {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
-    UIView* c1 = [self switchCard:@"No Recoil" icon:@"arrow.up.arrow.down" on:gCfg.noRecoil action:@selector(onNoRecoil:)];
+    UIView* c1 = [self switchCard:OBFNS("No Recoil") icon:@"arrow.up.arrow.down" on:gCfg.noRecoil action:@selector(onNoRecoil:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
     [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.noRecoil; }];
 
-    UIView* c2 = [self switchCard:@"Anti-Ban" icon:@"lock.shield.fill" on:gCfg.antiBan action:@selector(onAntiBan:)];
+    UIView* c2 = [self switchCard:OBFNS("Anti-Ban") icon:@"lock.shield.fill" on:gCfg.antiBan action:@selector(onAntiBan:)];
     [self addCard:c2 to:pg right:NO h:38.0f];
     [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.antiBan; }];
 
     [self addCard:[self statusCard] to:pg right:NO h:120.0f];
 
-    [self addCard:[self actionCard:@"Copy class dump" action:@selector(onDump)] to:pg right:YES h:38.0f];
+    [self addCard:[self actionCard:OBFNS("Copy class dump") action:@selector(onDump)] to:pg right:YES h:38.0f];
 
-    UIView* miss = [self sliderCard:@"Miss chance" min:0 max:30 value:gCfg.missChance * 100.0f action:@selector(onMiss:)];
+    UIView* miss = [self sliderCard:OBFNS("Miss chance") min:0 max:30 value:gCfg.missChance * 100.0f action:@selector(onMiss:)];
     self.missValue = (UILabel*)[miss viewWithTag:4];
     self.missValue.text = [NSString stringWithFormat:@"%.0f%%", gCfg.missChance * 100.0f];
     [self addCard:miss to:pg right:YES h:56.0f];
 
-    [self addCard:[self infoCard:@"Open: triple tap on the screen\nClose: X in the corner\nMove: drag the header\nTeam Check needs team data"]
+    [self addCard:[self infoCard:OBFNS("Open: triple tap on the screen\nClose: X in the corner\nMove: drag the header\nTeam Check needs team data")]
                 to:pg right:YES h:120.0f];
 
     return pg;
@@ -531,13 +532,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UILabel* title = [[UILabel alloc] init];
     title.tag = 31;
-    title.text = @"dclient";
+    title.text = OBFNS("dclient");
     title.textColor = dcText();
     [p addSubview:title];
 
     UILabel* ver = [[UILabel alloc] init];
     ver.tag = 33;
-    ver.text = @"STANDOFF 2 · 1.2.0";
+    ver.text = OBFNS("STANDOFF 2 · 1.2.0");
     ver.textAlignment = NSTextAlignmentRight;
     ver.textColor = dcDim();
     [p addSubview:ver];
@@ -574,9 +575,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [p addSubview:tabs];
 
     NSArray<NSArray<NSString*>*>* defs = @[
-        @[@"RAGE", @"flame.fill"],
-        @[@"ESP",  @"eye.fill"],
-        @[@"MISC", @"gearshape.fill"],
+        @[OBFNS("RAGE"), @"flame.fill"],
+        @[OBFNS("ESP"),  @"eye.fill"],
+        @[OBFNS("MISC"), @"gearshape.fill"],
     ];
     NSMutableArray<UIView*>* tvs = [NSMutableArray array];
     NSMutableArray<UIView*>* icons = [NSMutableArray array];
@@ -874,7 +875,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     a.autoreverses = YES;
     a.repeatCount = HUGE_VALF;
     a.timingFunction = ease;
-    [self.glowA addAnimation:a forKey:@"dclient.driftA"];
+    [self.glowA addAnimation:a forKey:@"driftA"];
 
     CABasicAnimation* b = [CABasicAnimation animationWithKeyPath:@"position"];
     b.fromValue = [NSValue valueWithCGPoint:CGPointMake(W * 0.90f, H * 0.16f)];
@@ -883,7 +884,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     b.autoreverses = YES;
     b.repeatCount = HUGE_VALF;
     b.timingFunction = ease;
-    [self.glowB addAnimation:b forKey:@"dclient.driftB"];
+    [self.glowB addAnimation:b forKey:@"driftB"];
 
     CABasicAnimation* s = [CABasicAnimation animationWithKeyPath:@"position.x"];
     s.fromValue = @(-W * 0.30f);
@@ -891,7 +892,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     s.duration = 6.0;
     s.repeatCount = HUGE_VALF;
     s.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    [self.sheen addAnimation:s forKey:@"dclient.sheen"];
+    [self.sheen addAnimation:s forKey:@"sheen"];
 }
 
 #pragma mark - Open / close

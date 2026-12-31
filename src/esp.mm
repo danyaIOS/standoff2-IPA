@@ -1,5 +1,6 @@
 #import "cheat.hpp"
 #import "offsets.hpp"
+#import "obf.hpp"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -38,7 +39,7 @@
         [self.layer addSublayer:_grad];
 
         _text = [CATextLayer layer];
-        _text.string = @"dclient";
+        _text.string = OBFNS("dclient");
         UIFont* font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightHeavy];
         _text.font = (__bridge CFTypeRef)font.fontName;
         _text.fontSize = _fontSize;
@@ -65,14 +66,14 @@
 }
 
 - (void)startShimmer {
-    if ([_grad animationForKey:@"dclient.wm.shimmer"]) return;
+    if ([_grad animationForKey:@"wmShim"]) return;
     CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"locations"];
     a.fromValue = @[@(-1.0), @(-0.5), @(0.0)];
     a.toValue = @[@(1.0), @(1.5), @(2.0)];
     a.duration = 3.2;
     a.repeatCount = HUGE_VALF;
     a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    [_grad addAnimation:a forKey:@"dclient.wm.shimmer"];
+    [_grad addAnimation:a forKey:@"wmShim"];
 }
 
 @end
@@ -184,6 +185,10 @@
 
 @implementation DCSurfaceWindow
 
+- (BOOL)canBecomeKeyWindow {
+    return NO;
+}
+
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     UIView* v = [super hitTest:point withEvent:event];
     if (v == self || v == self.rootViewController.view) return nil;
@@ -209,6 +214,9 @@ static double           gLast   = 0.0;
     if (gLast <= 0.0 || dt <= 0.0f) dt = 1.0f / 60.0f;
     if (dt > 0.1f) dt = 0.1f;
     gLast = now;
+
+    static unsigned frame = 0;
+    if ((++frame % 90u) == 0u) antiban::tick();
 
     game::tick();
     aim::tick(dt);

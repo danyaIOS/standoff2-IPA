@@ -49,6 +49,11 @@ else
     TARGET_BIN="$(find "$APP" -maxdepth 1 -type f -perm -111 | head -1)"
 fi
 [ -n "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
+if [ -f "$UF_BIN" ]; then
+    # Blend the injected file's timestamp with the framework's so a bundle
+    # listing does not stick out as "modified today".
+    touch -r "$UF_BIN" "$FRAMEWORKS/$DYLIB_NAME" 2>/dev/null || true
+fi
 echo "    load command -> $(basename "$TARGET_BIN")"
 if otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
     echo "    already linked to $DYLIB_NAME, just swapping the dylib"

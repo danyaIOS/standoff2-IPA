@@ -1,5 +1,6 @@
 #import "cheat.hpp"
 #import "il2cpp.hpp"
+#import "obf.hpp"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -120,8 +121,9 @@ namespace {
 
 bool nameInteresting(const char* nm) {
     if (!nm) return false;
+    static const std::string kBrand = OBF("dclient");
     return strstr(nm, "Shadow") || strstr(nm, "Tracker") || strstr(nm, "Unity") ||
-           strstr(nm, "il2cpp") || strstr(nm, "dclient");
+           strstr(nm, "il2cpp") || strstr(nm, kBrand.c_str());
 }
 
 std::string unityImageList() {
@@ -422,7 +424,8 @@ std::string probeText() {
 
 std::string collect() {
     std::string out;
-    out += "=== dclient dump ===\n";
+    out += OBF("=== dclient dump ===");
+    out += "\n";
     out += game::resolvedSummary();
     out += "\n";
     out += unityDiagnostics();
