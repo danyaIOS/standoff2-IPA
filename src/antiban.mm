@@ -315,7 +315,9 @@ void locateByScan(uint32_t dyldIdx) {
             if (!lc || lc->cmdsize < 8) break;
             if (lc->cmd == LC_SEGMENT_64) {
                 const struct segment_command_64* seg = (const struct segment_command_64*)lc;
-                if (strncmp(seg->segname, "__DATA", 6) == 0) {
+                const bool dataSeg = strstr(seg->segname, "DATA") != nullptr ||
+                                     strncmp(seg->segname, "__AUTH", 6) == 0;
+                if (dataSeg) {
                     const uintptr_t segBase = baseDelta + seg->vmaddr;
                     const size_t segSize = (size_t)seg->vmsize;
                     if (segSize > 0 && segSize < 64 * 1024 * 1024) {
@@ -327,7 +329,7 @@ void locateByScan(uint32_t dyldIdx) {
                                 uintptr_t e0 = 0, e1 = 0;
                                 if (!readMem(v, &e0, sizeof(e0))) continue;
                                 if (e0 != mainHdr) continue;
-                                if (!readMem(v + 16, &e1, sizeof(e1))) continue;
+                                if (!readMem(v + 24, &e1, sizeof(e1))) continue;
                                 if (e1 != hdr1) continue;
                                 arrAddr = v;
                                 break;
@@ -358,15 +360,24 @@ void locateByScan(uint32_t dyldIdx) {
 
 void locateDyldInfo() {
     if (gAllImages) return;
+    static CFAbsoluteTime lastTry = 0;
+    const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (lastTry > 0 && now - lastTry < 2.0) return;
+    lastTry = now;
     const uint32_t n = _dyld_image_count();
     uint32_t dyldIdx = 0;
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = 1; i < n; i++) {
         const char* nm = _dyld_get_image_name(i);
-        if (nm && strstr(nm, "libdyld")) { dyldIdx = i; break; }
+        if (!nm) continue;
+        if (strstr(nm, "libdyld") || strstr(nm, "/dyld")) { dyldIdx = i; break; }
     }
-    if (dyldIdx == 0) return;
+    if (dyldIdx == 0) {
+        gLocateMethod = "nodyld";
+        return;
+    }
     locateByTrie(dyldIdx);
     if (!gAllImages) locateByScan(dyldIdx);
+    if (!gAllImages) gLocateMethod = "scanfail";
 }
 
 void hideOwnImage() {
@@ -438,7 +449,9 @@ void tick() {
 const char* status() {
     if (imageHiddenNow()) return "hidden";
     if (gAllImages) return "visible";
-    return "visible(no ptr)";
+    static char buf[48];
+    snprintf(buf, sizeof(buf), "no ptr(%s)", gLocateMethod);
+    return buf;
 }
 
 } // namespace antiban
