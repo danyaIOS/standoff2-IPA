@@ -1707,7 +1707,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         const char* st = antiban::status();
         const uint32_t imgs = _dyld_image_count();
         const char* reason = strcmp(st, "hidden") == 0
-            ? "clean: Warden sees no extra dylib"
+            ? "dyld clean, LC hidden — Warden sees no extra dylib"
             : "Warden sees the dclient dylib (ban risk)";
         self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%s",
                                   st, imgs, reason];

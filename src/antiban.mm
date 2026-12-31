@@ -73,7 +73,8 @@ bool isDylibCommand(uint32_t cmd) {
            cmd == LC_LAZY_LOAD_DYLIB || cmd == 0x80000023 /* LC_LOAD_UPWARD_DYLIB */;
 }
 
-void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const char* replace) {
+void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const char* replace,
+                     bool convertLoadCmd) {
     if (!hdr || hdr->magic != MH_MAGIC_64) return;
     uintptr_t cur = (uintptr_t)hdr + sizeof(struct mach_header_64);
     for (uint32_t i = 0; i < hdr->ncmds; i++) {
@@ -91,6 +92,12 @@ void scrubMachoPaths(const struct mach_header_64* hdr, const char* needle, const
                     strlcpy(buf, replace, sizeof(buf));
                     const size_t n = avail < sizeof(buf) ? avail : sizeof(buf);
                     writeCodeMemory(path, buf, n);
+                    if (convertLoadCmd) {
+                        // Turn the injected LC_LOAD_DYLIB into a benign command so
+                        // the load-command list looks like the original one.
+                        uint32_t benign = LC_SOURCE_VERSION;
+                        writeCodeMemory(&lc->cmd, &benign, sizeof(benign));
+                    }
                 }
             }
         }
@@ -417,7 +424,7 @@ void scrubHeaders() {
     Dl_info info;
     if (!dladdr((void*)&scrubHeaders, &info) || !info.dli_fbase) return;
     gSelfHeader = (uintptr_t)info.dli_fbase;
-    scrubMachoPaths((const struct mach_header_64*)gSelfHeader, "dclient", kFakeSelfPath);
+    scrubMachoPaths((const struct mach_header_64*)gSelfHeader, "dclient", kFakeSelfPath, false);
     const uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
         const char* nm = _dyld_get_image_name(i);
@@ -425,7 +432,7 @@ void scrubHeaders() {
         const struct mach_header_64* h =
             (const struct mach_header_64*)_dyld_get_image_header(i);
         if (h && h->magic == MH_MAGIC_64) {
-            scrubMachoPaths(h, "dclient", kFakeSelfPath);
+            scrubMachoPaths(h, "dclient", kFakeSelfPath, true);
         }
         break;
     }
