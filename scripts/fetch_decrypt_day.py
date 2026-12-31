@@ -65,10 +65,13 @@ def get_signed_url():
         )
         ctx.add_init_script("""
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.__dcOpenMode = 'pass';
             window.__dcOpened = [];
-            window.open = function(u) {
+            const __dcOpen = window.open.bind(window);
+            window.open = function(u, ...a) {
                 window.__dcOpened.push(String(u));
-                return null;
+                if (window.__dcOpenMode === 'capture') return null;
+                return __dcOpen(u, ...a);
             };
         """)
         page = ctx.new_page()
@@ -84,21 +87,45 @@ def get_signed_url():
         log("download dialog opened")
 
         item_btn = page.locator(
-            ".download-list .item:not(.item-premier) button.download").first
+            ".download-list .item:not(.item-premier) button.download:visible").first
         item_btn.wait_for(state="visible", timeout=30000)
-        item_btn.click(force=True)
-        page.wait_for_url("**/dl/**", timeout=45000)
-        log("download page:", page.url)
+        page.wait_for_function(
+            """() => [...document.querySelectorAll(
+                '.download-list .item:not(.item-premier) button.download')]
+                .some(b => !b.disabled && b.offsetParent !== null)""",
+            timeout=45000,
+        )
+        # The free link is opened with window.open() in a new tab.
+        dl = None
+        try:
+            with page.expect_popup(timeout=30000) as popup_info:
+                item_btn.click(force=True)
+            dl = popup_info.value
+            dl.wait_for_load_state("domcontentloaded", timeout=60000)
+        except Exception as e:
+            log("popup did not open:", repr(e))
+            if "/dl/" in page.url:
+                dl = page
+        if dl is None:
+            log("page url:", page.url)
+            raise RuntimeError("free download link did not open")
+        dl.wait_for_timeout(1200)
+        log("download page:", dl.url)
+
+        dl.evaluate("window.__dcOpenMode = 'capture'; window.__dcOpened = [];")
 
         deadline = time.time() + 120
         clicked_get = False
         clicks = 0
         while time.time() < deadline:
-            opened = page.evaluate("window.__dcOpened || []")
+            opened = dl.evaluate("window.__dcOpened || []")
             if opened:
+                url = opened[0]
+                if url.startswith("/"):
+                    url = "https://decrypt.day" + url
                 browser.close()
-                return opened[0]
-            btn = page.locator("button.btn-download").first
+                return url
+            btn = dl.locator("button.btn-download:visible").first
             if btn.count() > 0:
                 txt = (btn.inner_text() or "").strip()
                 enabled = btn.is_enabled()
@@ -110,14 +137,14 @@ def get_signed_url():
                     clicks += 1
                     btn.click(force=True)
                     log("clicked 'Download'")
-                    page.wait_for_timeout(2500)
+                    dl.wait_for_timeout(2500)
                     continue
-            page.wait_for_timeout(1500)
+            dl.wait_for_timeout(1500)
 
         try:
-            text = page.locator("body").inner_text()[:1500].replace("\n", " | ")
+            text = dl.locator("body").inner_text()[:1500].replace("\n", " | ")
             log("page text:", text)
-            page.screenshot(path="decrypt_day_error.png")
+            dl.screenshot(path="decrypt_day_error.png")
         except Exception as e:
             log("diagnostics failed:", repr(e))
         browser.close()
