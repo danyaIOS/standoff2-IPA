@@ -20,6 +20,10 @@ static void dc_init(void) {
         // Stealth first: from this point on jailbreak probes see a clean device.
         antiban::install();
 
+        // Device-bound key: load the stored license so the overlay knows at
+        // once whether to show the lock screen.
+        key::init();
+
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             esp::install();

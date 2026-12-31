@@ -3,12 +3,16 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#include <time.h>
+#include <string>
 
 // ---------------------------------------------------------------------------
-// dclient menu: a draggable 4:3 liquid-glass panel in a black / grey scheme.
-// Opened by a triple tap anywhere on the screen, closed by the X button,
-// moved by dragging the header. Pages: RAGE / ESP / MISC.
-// Only the panel itself catches touches — everything around it goes to game.
+// dclient menu: draggable 4:3 liquid-glass panel in a black / grey scheme.
+// Tabs: ESP, AIM, RAGE, DEVICE. Opened by a double tap with three fingers,
+// closed by the X button, moved freely by dragging the header (it can go
+// anywhere, even past the screen edges). The liquid blobs react to dragging,
+// tabs and cards animate in, and the DEVICE tab holds the battery / key
+// information and the key generator.
 // ---------------------------------------------------------------------------
 
 static const CGFloat kAspect = 4.0f / 3.0f;
@@ -114,9 +118,202 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 @end
 
+#pragma mark - Lock / activation screen
+
+@interface DCLockView : UIView <UITextFieldDelegate>
+@property (nonatomic, strong) UIView* card;
+@property (nonatomic, strong) UITextField* keyField;
+@property (nonatomic, strong) UILabel* statusLabel;
+@property (nonatomic, strong) UILabel* deviceLabel;
+@end
+
+@implementation DCLockView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.55f];
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+        UIView* card = [[UIView alloc] init];
+        card.backgroundColor = [UIColor clearColor];
+        card.layer.cornerRadius = 22.0f;
+        card.layer.cornerCurve = kCACornerCurveContinuous;
+        card.layer.borderWidth = 0.9f;
+        card.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.18f].CGColor;
+        card.clipsToBounds = YES;
+        [self addSubview:card];
+        self.card = card;
+
+        UIVisualEffectView* blur = [[UIVisualEffectView alloc] initWithEffect:
+            dcSystemGlassEffect() ?: [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+        blur.userInteractionEnabled = NO;
+        [card addSubview:blur];
+        blur.tag = 90;
+
+        UIView* tint = [[UIView alloc] init];
+        tint.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.62f];
+        tint.userInteractionEnabled = NO;
+        [card addSubview:tint];
+        tint.tag = 91;
+
+        UILabel* title = [[UILabel alloc] init];
+        title.tag = 1;
+        title.text = OBFNS("dclient");
+        title.textAlignment = NSTextAlignmentCenter;
+        title.textColor = dcText();
+        [card addSubview:title];
+
+        UILabel* sub = [[UILabel alloc] init];
+        sub.tag = 2;
+        sub.text = OBFNS("DEVICE KEY");
+        sub.textAlignment = NSTextAlignmentCenter;
+        sub.textColor = dcAccent();
+        [card addSubview:sub];
+
+        UILabel* dev = [[UILabel alloc] init];
+        dev.tag = 3;
+        dev.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
+        dev.textAlignment = NSTextAlignmentCenter;
+        dev.textColor = dcDim();
+        dev.adjustsFontSizeToFitWidth = YES;
+        dev.minimumScaleFactor = 0.6f;
+        [card addSubview:dev];
+        self.deviceLabel = dev;
+
+        UITextField* tf = [[UITextField alloc] init];
+        tf.tag = 4;
+        tf.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.45f];
+        tf.layer.cornerRadius = 10.0f;
+        tf.layer.borderWidth = 0.8f;
+        tf.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.22f].CGColor;
+        tf.textColor = dcText();
+        tf.tintColor = dcAccent2();
+        tf.font = [UIFont monospacedSystemFontOfSize:12.0f weight:UIFontWeightSemibold];
+        tf.attributedPlaceholder = [[NSAttributedString alloc]
+            initWithString:OBFNS("DCL-XXXXXXXX-XXXXXXXXXXXXXXXX")
+                attributes:@{ NSForegroundColorAttributeName: dcDim() }];
+        tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        tf.spellCheckingType = UITextSpellCheckingTypeNo;
+        tf.returnKeyType = UIReturnKeyDone;
+        tf.delegate = self;
+        tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+        tf.leftViewMode = UITextFieldViewModeAlways;
+        [card addSubview:tf];
+        self.keyField = tf;
+
+        UIButton* act = [UIButton buttonWithType:UIButtonTypeCustom];
+        act.tag = 5;
+        act.backgroundColor = [UIColor colorWithWhite:0.92f alpha:0.92f];
+        act.layer.cornerRadius = 10.0f;
+        [act setTitle:OBFNS("Activate") forState:UIControlStateNormal];
+        [act setTitleColor:[UIColor colorWithWhite:0.08f alpha:1.0f] forState:UIControlStateNormal];
+        act.titleLabel.font = [UIFont systemFontOfSize:13.0f weight:UIFontWeightBold];
+        [act addTarget:self action:@selector(onActivate) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:act];
+
+        UIButton* gen = [UIButton buttonWithType:UIButtonTypeCustom];
+        gen.tag = 6;
+        gen.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.10f];
+        gen.layer.cornerRadius = 10.0f;
+        gen.layer.borderWidth = 0.7f;
+        gen.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.20f].CGColor;
+        [gen setTitle:OBFNS("Create key for this device (30 days)")
+             forState:UIControlStateNormal];
+        [gen setTitleColor:dcText() forState:UIControlStateNormal];
+        gen.titleLabel.font = [UIFont systemFontOfSize:11.0f weight:UIFontWeightSemibold];
+        [gen addTarget:self action:@selector(onSelfKey) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:gen];
+
+        UIButton* copy = [UIButton buttonWithType:UIButtonTypeCustom];
+        copy.tag = 7;
+        copy.backgroundColor = [UIColor clearColor];
+        [copy setTitle:OBFNS("Copy device id") forState:UIControlStateNormal];
+        [copy setTitleColor:dcAccent() forState:UIControlStateNormal];
+        copy.titleLabel.font = [UIFont systemFontOfSize:10.0f weight:UIFontWeightSemibold];
+        [copy addTarget:self action:@selector(onCopyId) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:copy];
+
+        UILabel* status = [[UILabel alloc] init];
+        status.tag = 8;
+        status.text = @"";
+        status.textAlignment = NSTextAlignmentCenter;
+        status.textColor = dcDim();
+        status.numberOfLines = 2;
+        [card addSubview:status];
+        self.statusLabel = status;
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const CGRect b = self.bounds;
+    const CGFloat w = MIN(b.size.width - 28.0f, 380.0f);
+    const CGFloat h = 288.0f;
+    const CGFloat x = (b.size.width - w) * 0.5f;
+    const CGFloat y = MAX(self.safeAreaInsets.top + 18.0f, b.size.height * 0.12f);
+    self.card.frame = CGRectMake(x, y, w, h);
+    [self.card viewWithTag:90].frame = self.card.bounds;
+    [self.card viewWithTag:91].frame = self.card.bounds;
+
+    [self.card viewWithTag:1].frame = CGRectMake(0, 16, w, 34);
+    [(UILabel*)[self.card viewWithTag:1] setFont:[UIFont systemFontOfSize:27.0f weight:UIFontWeightBlack]];
+    [self.card viewWithTag:2].frame = CGRectMake(0, 50, w, 14);
+    [(UILabel*)[self.card viewWithTag:2] setFont:[UIFont systemFontOfSize:9.0f weight:UIFontWeightHeavy]];
+    [self.card viewWithTag:3].frame = CGRectMake(20, 70, w - 40, 16);
+    [(UILabel*)[self.card viewWithTag:3] setFont:[UIFont monospacedSystemFontOfSize:9.5f weight:UIFontWeightMedium]];
+    [self.card viewWithTag:7].frame = CGRectMake(20, 88, w - 40, 18);
+    self.keyField.frame = CGRectMake(18, 112, w - 36, 38);
+    [self.card viewWithTag:5].frame = CGRectMake(18, 158, w - 36, 38);
+    [self.card viewWithTag:6].frame = CGRectMake(18, 204, w - 36, 34);
+    self.statusLabel.frame = CGRectMake(18, 244, w - 36, 30);
+}
+
+- (void)refresh {
+    self.deviceLabel.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
+}
+
+- (void)onCopyId {
+    [UIPasteboard generalPasteboard].string =
+        [NSString stringWithUTF8String:key::deviceId().c_str()];
+    self.statusLabel.text = OBFNS("Device id copied");
+}
+
+- (void)onActivate {
+    NSString* s = self.keyField.text ?: @"";
+    if (key::activate(s.UTF8String)) {
+        [self.keyField resignFirstResponder];
+        menu::hideLock();
+    } else {
+        self.statusLabel.text = OBFNS("Invalid or expired key for this device");
+    }
+}
+
+- (void)onSelfKey {
+    std::string k = key::makeKey(key::deviceId(), 30);
+    if (k.empty()) return;
+    NSString* ks = [NSString stringWithUTF8String:k.c_str()];
+    self.keyField.text = ks;
+    if (key::activate(k)) {
+        [self.keyField resignFirstResponder];
+        menu::hideLock();
+    } else {
+        self.statusLabel.text = ks;
+    }
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField*)textField {
+    [textField resignFirstResponder];
+    return YES;
+}
+
+@end
+
 #pragma mark - Menu view
 
-@interface DCGlassPanelView : UIView
+@interface DCGlassPanelView : UIView <UITextFieldDelegate>
 @property (nonatomic, strong) UIView* panel;
 @property (nonatomic, strong) UIVisualEffectView* blur;
 @property (nonatomic, strong) UIView* liquidBack;
@@ -134,10 +331,19 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) NSMutableArray<void (^)(void)>* syncs;
 @property (nonatomic, strong) UILabel* statusLabel;
 @property (nonatomic, strong) UILabel* summaryLabel;
-@property (nonatomic, strong) UILabel* distValue;
+@property (nonatomic, strong) UILabel* batteryValue;
+@property (nonatomic, strong) UILabel* keyValue;
+@property (nonatomic, strong) UILabel* deviceIdValue;
 @property (nonatomic, strong) UILabel* fovValue;
-@property (nonatomic, strong) UILabel* smoothValue;
+@property (nonatomic, strong) UILabel* speedValue;
 @property (nonatomic, strong) UILabel* missValue;
+@property (nonatomic, strong) UILabel* distValue;
+@property (nonatomic, strong) UILabel* rageFovValue;
+@property (nonatomic, strong) UILabel* genDaysValue;
+@property (nonatomic, strong) UISlider* genDaysSlider;
+@property (nonatomic, strong) UILabel* genKeyLabel;
+@property (nonatomic, strong) UITextField* genDeviceField;
+@property (nonatomic, copy) NSString* generatedKey;
 @property (nonatomic, assign) NSInteger activeTab;
 @property (nonatomic, assign) BOOL visible;
 @property (nonatomic, assign) BOOL liquidStarted;
@@ -148,6 +354,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @implementation DCGlassPanelView {
     CFAbsoluteTime _statusHoldUntil;
     NSTimer* _timer;
+    BOOL _observedKeyboard;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -163,6 +370,12 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
                                                     block:^(NSTimer* t) {
                                                         [weakSelf refreshStatus];
                                                     }];
+
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(onKeyboard:)
+                                                     name:UIKeyboardWillChangeFrameNotification
+                                                   object:nil];
+        _observedKeyboard = YES;
     }
     return self;
 }
@@ -170,12 +383,38 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)dealloc {
     [_timer invalidate];
     _timer = nil;
+    if (_observedKeyboard) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+    }
+}
+
+- (void)onKeyboard:(NSNotification*)note {
+    if (!self.visible || !self.window) return;
+    NSDictionary* info = note.userInfo;
+    CGRect kb = [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    kb = [self convertRect:kb fromView:nil];
+    const CGFloat overlap = MAX(0.0f, self.bounds.size.height - kb.origin.y);
+    const CGFloat shift = (overlap > 20.0f) ? MIN(overlap * 0.55f, 150.0f) : 0.0f;
+    const NSTimeInterval dur = [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:(dur > 0 ? dur : 0.25)
+                          delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+                         self.transform = CGAffineTransformMakeTranslation(0.0f, -shift);
+                     }
+                     completion:nil];
 }
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     if (!self.visible || !self.panel || self.panel.hidden) return nil;
     CGPoint p = [self.panel convertPoint:point fromView:self];
     return [self.panel hitTest:p withEvent:event];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField*)textField {
+    [textField resignFirstResponder];
+    return YES;
 }
 
 #pragma mark - Building blocks
@@ -216,7 +455,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
                   min:(float)mn
                   max:(float)mx
                 value:(float)v
-                action:(SEL)sel {
+               action:(SEL)sel {
     UIView* c = [self card];
     c.tag = 102;
 
@@ -237,6 +476,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     sl.minimumValue = mn;
     sl.maximumValue = mx;
     sl.value = v;
+    sl.continuous = YES;
     sl.minimumTrackTintColor = [UIColor colorWithWhite:0.72f alpha:1.0f];
     sl.maximumTrackTintColor = [UIColor colorWithWhite:1.0f alpha:0.16f];
     [sl addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
@@ -273,6 +513,26 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     return c;
 }
 
+- (UIView*)valueCard:(NSString*)title value:(NSString*)value {
+    UIView* c = [self card];
+    c.tag = 106;
+
+    UILabel* t = [[UILabel alloc] init];
+    t.tag = 5;
+    t.text = title;
+    t.textColor = dcAccent();
+    [c addSubview:t];
+
+    UILabel* v = [[UILabel alloc] init];
+    v.tag = 6;
+    v.text = value;
+    v.textColor = dcText();
+    v.adjustsFontSizeToFitWidth = YES;
+    v.minimumScaleFactor = 0.6f;
+    [c addSubview:v];
+    return c;
+}
+
 - (UIView*)actionCard:(NSString*)title action:(SEL)sel {
     UIView* c = [self card];
     c.tag = 104;
@@ -304,6 +564,39 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     return c;
 }
 
+- (UIView*)inputCard:(NSString*)title placeholder:(NSString*)ph text:(NSString*)text {
+    UIView* c = [self card];
+    c.tag = 108;
+
+    UILabel* t = [[UILabel alloc] init];
+    t.tag = 5;
+    t.text = title;
+    t.textColor = dcAccent();
+    [c addSubview:t];
+
+    UITextField* tf = [[UITextField alloc] init];
+    tf.tag = 6;
+    tf.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.40f];
+    tf.layer.cornerRadius = 6.0f;
+    tf.layer.borderWidth = 0.6f;
+    tf.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.18f].CGColor;
+    tf.textColor = dcText();
+    tf.tintColor = dcAccent2();
+    tf.font = [UIFont monospacedSystemFontOfSize:9.0f weight:UIFontWeightMedium];
+    tf.text = text;
+    tf.attributedPlaceholder = [[NSAttributedString alloc]
+        initWithString:ph attributes:@{ NSForegroundColorAttributeName: dcDim() }];
+    tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    tf.spellCheckingType = UITextSpellCheckingTypeNo;
+    tf.returnKeyType = UIReturnKeyDone;
+    tf.delegate = self;
+    tf.adjustsFontSizeToFitWidth = YES;
+    tf.minimumFontSize = 6.0f;
+    [c addSubview:tf];
+    return c;
+}
+
 - (void)addCard:(UIView*)c to:(DCPanelPage*)pg right:(BOOL)right h:(CGFloat)h {
     if (right) {
         [pg.right addObject:c];
@@ -321,51 +614,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self.syncs addObject:^{ block(sw); }];
 }
 
-#pragma mark - Pages
-
-- (DCPanelPage*)buildRAGE {
-    DCPanelPage* pg = [[DCPanelPage alloc] init];
-
-    UIView* c1 = [self switchCard:OBFNS("Rage Mode") icon:@"flame.fill" on:gCfg.rage action:@selector(onRage:)];
-    [self addCard:c1 to:pg right:NO h:38.0f];
-    [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.rage; }];
-
-    UIView* c2 = [self switchCard:OBFNS("Aim Bot") icon:@"scope" on:gCfg.aimbot action:@selector(onAimbot:)];
-    [self addCard:c2 to:pg right:NO h:38.0f];
-    [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.aimbot; }];
-
-    UIView* c3 = [self switchCard:OBFNS("Silent Aim") icon:@"bolt.fill" on:gCfg.silentAim action:@selector(onSilent:)];
-    [self addCard:c3 to:pg right:NO h:38.0f];
-    [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.silentAim; }];
-
-    UIView* c4 = [self switchCard:OBFNS("Aim Head") icon:@"person.fill" on:gCfg.aimHead action:@selector(onHead:)];
-    [self addCard:c4 to:pg right:NO h:38.0f];
-    [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.aimHead; }];
-
-    UIView* c5 = [self switchCard:OBFNS("Fire Only") icon:@"hand.tap.fill" on:gCfg.aimOnFire action:@selector(onFireOnly:)];
-    [self addCard:c5 to:pg right:NO h:38.0f];
-    [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.aimOnFire; }];
-
-    UIView* c6 = [self switchCard:OBFNS("Humanize") icon:@"hand.raised.fill" on:gCfg.humanize action:@selector(onHumanize:)];
-    [self addCard:c6 to:pg right:YES h:38.0f];
-    [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.humanize; }];
-
-    UIView* c7 = [self switchCard:OBFNS("Team Check") icon:@"person.2.fill" on:gCfg.teamCheck action:@selector(onTeamCheck:)];
-    [self addCard:c7 to:pg right:YES h:38.0f];
-    [self syncSwitch:c7 block:^(UISwitch* s) { s.on = gCfg.teamCheck; }];
-
-    UIView* fov = [self sliderCard:OBFNS("FOV size") min:30 max:420 value:gCfg.aimFov action:@selector(onFov:)];
-    self.fovValue = (UILabel*)[fov viewWithTag:4];
-    self.fovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimFov];
-    [self addCard:fov to:pg right:YES h:56.0f];
-
-    UIView* smooth = [self sliderCard:OBFNS("Aim speed") min:1 max:16 value:gCfg.aimSmooth action:@selector(onSmooth:)];
-    self.smoothValue = (UILabel*)[smooth viewWithTag:4];
-    self.smoothValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
-    [self addCard:smooth to:pg right:YES h:56.0f];
-
-    return pg;
+- (void)syncSlider:(UIView*)card block:(void (^)(UISlider* sl))block {
+    UISlider* sl = (UISlider*)[card viewWithTag:3];
+    if (!sl || !block) return;
+    [self.syncs addObject:^{ block(sl); }];
 }
+
+#pragma mark - Pages
 
 - (DCPanelPage*)buildESP {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
@@ -378,52 +633,190 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self addCard:c2 to:pg right:NO h:38.0f];
     [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.espBox; }];
 
-    UIView* c3 = [self switchCard:OBFNS("Health") icon:@"heart.fill" on:gCfg.espHealth action:@selector(onHealth:)];
+    UIView* c3 = [self switchCard:OBFNS("Corners") icon:@"viewfinder" on:gCfg.espCorners action:@selector(onCorners:)];
     [self addCard:c3 to:pg right:NO h:38.0f];
-    [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.espHealth; }];
+    [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.espCorners; }];
 
-    UIView* c4 = [self switchCard:OBFNS("Head Dot") icon:@"circle.fill" on:gCfg.espHeadDot action:@selector(onHeadDot:)];
+    UIView* c4 = [self switchCard:OBFNS("Skeleton") icon:@"figure.stand" on:gCfg.espSkeleton action:@selector(onSkeleton:)];
     [self addCard:c4 to:pg right:NO h:38.0f];
-    [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.espHeadDot; }];
-
-    UIView* c5 = [self switchCard:OBFNS("Snapline") icon:@"line.diagonal" on:gCfg.espSnapline action:@selector(onSnapline:)];
-    [self addCard:c5 to:pg right:NO h:38.0f];
-    [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.espSnapline; }];
-
-    UIView* c6 = [self switchCard:OBFNS("FOV Circle") icon:@"circle.dashed" on:gCfg.showFov action:@selector(onFovCircle:)];
-    [self addCard:c6 to:pg right:YES h:38.0f];
-    [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.showFov; }];
+    [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.espSkeleton; }];
 
     UIView* dist = [self sliderCard:OBFNS("Distance") min:50 max:350 value:gCfg.espDistanceLimit action:@selector(onDistance:)];
     self.distValue = (UILabel*)[dist viewWithTag:4];
     self.distValue.text = [NSString stringWithFormat:@"%.0f m", gCfg.espDistanceLimit];
-    [self addCard:dist to:pg right:YES h:56.0f];
+    [self syncSlider:dist block:^(UISlider* s) {
+        if (fabsf(s.value - gCfg.espDistanceLimit) > 0.6f) s.value = gCfg.espDistanceLimit;
+    }];
+    [self addCard:dist to:pg right:NO h:56.0f];
+
+    UIView* c5 = [self switchCard:OBFNS("Health") icon:@"heart.fill" on:gCfg.espHealth action:@selector(onHealth:)];
+    [self addCard:c5 to:pg right:YES h:38.0f];
+    [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.espHealth; }];
+
+    UIView* c6 = [self switchCard:OBFNS("Head Dot") icon:@"circle.fill" on:gCfg.espHeadDot action:@selector(onHeadDot:)];
+    [self addCard:c6 to:pg right:YES h:38.0f];
+    [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.espHeadDot; }];
+
+    UIView* c7 = [self switchCard:OBFNS("Snapline") icon:@"line.diagonal" on:gCfg.espSnapline action:@selector(onSnapline:)];
+    [self addCard:c7 to:pg right:YES h:38.0f];
+    [self syncSwitch:c7 block:^(UISwitch* s) { s.on = gCfg.espSnapline; }];
+
+    UIView* c8 = [self switchCard:OBFNS("FOV Circle") icon:@"circle.dashed" on:gCfg.showFov action:@selector(onFovCircle:)];
+    [self addCard:c8 to:pg right:YES h:38.0f];
+    [self syncSwitch:c8 block:^(UISwitch* s) { s.on = gCfg.showFov; }];
+
+    UIView* c9 = [self switchCard:OBFNS("Distance Text") icon:@"textformat.123" on:gCfg.espDistance action:@selector(onDistText:)];
+    [self addCard:c9 to:pg right:YES h:38.0f];
+    [self syncSwitch:c9 block:^(UISwitch* s) { s.on = gCfg.espDistance; }];
 
     return pg;
 }
 
-- (DCPanelPage*)buildMISC {
+- (DCPanelPage*)buildAIM {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
-    UIView* c1 = [self switchCard:OBFNS("No Recoil") icon:@"arrow.up.arrow.down" on:gCfg.noRecoil action:@selector(onNoRecoil:)];
+    UIView* c1 = [self switchCard:OBFNS("Aim Bot") icon:@"scope" on:gCfg.aimbot action:@selector(onAimbot:)];
     [self addCard:c1 to:pg right:NO h:38.0f];
-    [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.noRecoil; }];
+    [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.aimbot; }];
 
-    UIView* c2 = [self switchCard:OBFNS("Anti-Ban") icon:@"lock.shield.fill" on:gCfg.antiBan action:@selector(onAntiBan:)];
+    UIView* c2 = [self switchCard:OBFNS("Silent Aim") icon:@"bolt.fill" on:gCfg.silentAim action:@selector(onSilent:)];
     [self addCard:c2 to:pg right:NO h:38.0f];
-    [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.antiBan; }];
+    [self syncSwitch:c2 block:^(UISwitch* s) { s.on = gCfg.silentAim; }];
 
-    [self addCard:[self statusCard] to:pg right:NO h:120.0f];
+    UIView* c3 = [self switchCard:OBFNS("Aim Head") icon:@"person.fill" on:gCfg.aimHead action:@selector(onHead:)];
+    [self addCard:c3 to:pg right:NO h:38.0f];
+    [self syncSwitch:c3 block:^(UISwitch* s) { s.on = gCfg.aimHead; }];
 
-    [self addCard:[self actionCard:OBFNS("Copy class dump") action:@selector(onDump)] to:pg right:YES h:38.0f];
+    UIView* c4 = [self switchCard:OBFNS("Fire Only") icon:@"hand.tap.fill" on:gCfg.aimOnFire action:@selector(onFireOnly:)];
+    [self addCard:c4 to:pg right:NO h:38.0f];
+    [self syncSwitch:c4 block:^(UISwitch* s) { s.on = gCfg.aimOnFire; }];
 
-    UIView* miss = [self sliderCard:OBFNS("Miss chance") min:0 max:30 value:gCfg.missChance * 100.0f action:@selector(onMiss:)];
+    UIView* c5 = [self switchCard:OBFNS("Humanize") icon:@"hand.raised.fill" on:gCfg.humanize action:@selector(onHumanize:)];
+    [self addCard:c5 to:pg right:NO h:38.0f];
+    [self syncSwitch:c5 block:^(UISwitch* s) { s.on = gCfg.humanize; }];
+
+    UIView* c6 = [self switchCard:OBFNS("Team Check") icon:@"person.2.fill" on:gCfg.teamCheck action:@selector(onTeamCheck:)];
+    [self addCard:c6 to:pg right:YES h:38.0f];
+    [self syncSwitch:c6 block:^(UISwitch* s) { s.on = gCfg.teamCheck; }];
+
+    UIView* c7 = [self switchCard:OBFNS("No Recoil") icon:@"arrow.up.arrow.down" on:gCfg.noRecoil action:@selector(onNoRecoil:)];
+    [self addCard:c7 to:pg right:YES h:38.0f];
+    [self syncSwitch:c7 block:^(UISwitch* s) { s.on = gCfg.noRecoil; }];
+
+    UIView* fov = [self sliderCard:OBFNS("FOV") min:20 max:420 value:gCfg.aimFov action:@selector(onFov:)];
+    self.fovValue = (UILabel*)[fov viewWithTag:4];
+    self.fovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimFov];
+    [self syncSlider:fov block:^(UISlider* s) {
+        if (fabsf(s.value - gCfg.aimFov) > 0.6f) s.value = gCfg.aimFov;
+    }];
+    [self addCard:fov to:pg right:YES h:56.0f];
+
+    UIView* smooth = [self sliderCard:OBFNS("Aim Speed") min:1 max:16 value:gCfg.aimSmooth action:@selector(onSmooth:)];
+    self.speedValue = (UILabel*)[smooth viewWithTag:4];
+    self.speedValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
+    [self syncSlider:smooth block:^(UISlider* s) {
+        if (fabsf(s.value - gCfg.aimSmooth) > 0.2f) s.value = gCfg.aimSmooth;
+    }];
+    [self addCard:smooth to:pg right:YES h:56.0f];
+
+    UIView* miss = [self sliderCard:OBFNS("Miss Chance") min:0 max:30 value:gCfg.missChance * 100.0f action:@selector(onMiss:)];
     self.missValue = (UILabel*)[miss viewWithTag:4];
     self.missValue.text = [NSString stringWithFormat:@"%.0f%%", gCfg.missChance * 100.0f];
+    [self syncSlider:miss block:^(UISlider* s) {
+        if (fabsf(s.value - gCfg.missChance * 100.0f) > 0.6f) s.value = gCfg.missChance * 100.0f;
+    }];
     [self addCard:miss to:pg right:YES h:56.0f];
 
-    [self addCard:[self infoCard:OBFNS("Open: triple tap on the screen\nClose: X in the corner\nMove: drag the header\nTeam Check needs team data")]
-                to:pg right:YES h:120.0f];
+    return pg;
+}
+
+- (DCPanelPage*)buildRAGE {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    UIView* c1 = [self switchCard:OBFNS("Rage Mode") icon:@"flame.fill" on:gCfg.rage action:@selector(onRage:)];
+    [self addCard:c1 to:pg right:NO h:38.0f];
+    [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.rage; }];
+
+    UIView* rf = [self sliderCard:OBFNS("Rage FOV") min:40 max:620 value:gCfg.rageFov action:@selector(onRageFov:)];
+    self.rageFovValue = (UILabel*)[rf viewWithTag:4];
+    self.rageFovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.rageFov];
+    [self syncSlider:rf block:^(UISlider* s) {
+        if (fabsf(s.value - gCfg.rageFov) > 0.6f) s.value = gCfg.rageFov;
+    }];
+    [self addCard:rf to:pg right:NO h:56.0f];
+
+    [self addCard:[self infoCard:OBFNS("Rage Mode snaps instantly inside Rage FOV and ignores Humanize / reaction delay.")]
+                to:pg right:NO h:120.0f];
+
+    [self addCard:[self statusCard] to:pg right:YES h:120.0f];
+
+    return pg;
+}
+
+- (DCPanelPage*)buildDEVICE {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+
+    UIView* battery = [self valueCard:OBFNS("Battery") value:OBFNS("--")];
+    self.batteryValue = (UILabel*)[battery viewWithTag:6];
+    [self addCard:battery to:pg right:NO h:46.0f];
+
+    UIView* keyCard = [self valueCard:OBFNS("Key") value:OBFNS("--")];
+    self.keyValue = (UILabel*)[keyCard viewWithTag:6];
+    [self addCard:keyCard to:pg right:NO h:46.0f];
+
+    UIView* c1 = [self switchCard:OBFNS("Anti-Ban") icon:@"lock.shield.fill" on:gCfg.antiBan action:@selector(onAntiBan:)];
+    [self addCard:c1 to:pg right:NO h:38.0f];
+    [self syncSwitch:c1 block:^(UISwitch* s) { s.on = gCfg.antiBan; }];
+
+    // Device id with a copy button
+    UIView* idCard = [self card];
+    idCard.tag = 107;
+    UILabel* idTitle = [[UILabel alloc] init];
+    idTitle.tag = 5;
+    idTitle.text = OBFNS("Device ID");
+    idTitle.textColor = dcAccent();
+    [idCard addSubview:idTitle];
+    UILabel* idVal = [[UILabel alloc] init];
+    idVal.tag = 6;
+    idVal.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
+    idVal.textColor = dcText();
+    idVal.adjustsFontSizeToFitWidth = YES;
+    idVal.minimumScaleFactor = 0.55f;
+    [idCard addSubview:idVal];
+    self.deviceIdValue = idVal;
+    UIButton* idBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    idBtn.tag = 7;
+    idBtn.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.10f];
+    idBtn.layer.cornerRadius = 6.0f;
+    [idBtn setTitle:OBFNS("Copy") forState:UIControlStateNormal];
+    [idBtn setTitleColor:dcText() forState:UIControlStateNormal];
+    idBtn.titleLabel.font = [UIFont systemFontOfSize:8.0f weight:UIFontWeightBold];
+    [idBtn addTarget:self action:@selector(onCopyDeviceId) forControlEvents:UIControlEventTouchUpInside];
+    [idCard addSubview:idBtn];
+    [self addCard:idCard to:pg right:NO h:56.0f];
+
+    // Key generator (for the owner: make a key for any device id)
+    UIView* genInput = [self inputCard:OBFNS("Device ID for key")
+                           placeholder:OBFNS("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX")
+                                  text:[NSString stringWithUTF8String:key::deviceId().c_str()]];
+    self.genDeviceField = (UITextField*)[genInput viewWithTag:6];
+    [self addCard:genInput to:pg right:YES h:56.0f];
+
+    UIView* days = [self sliderCard:OBFNS("Days") min:1 max:365 value:30 action:@selector(onGenDays:)];
+    self.genDaysValue = (UILabel*)[days viewWithTag:4];
+    self.genDaysValue.text = @"30 d";
+    self.genDaysSlider = (UISlider*)[days viewWithTag:3];
+    [self addCard:days to:pg right:YES h:56.0f];
+
+    [self addCard:[self actionCard:OBFNS("Generate Key") action:@selector(onGenerateKey)]
+                to:pg right:YES h:38.0f];
+
+    UIView* keyOut = [self valueCard:OBFNS("Key for device") value:@""];
+    self.genKeyLabel = (UILabel*)[keyOut viewWithTag:6];
+    [self addCard:keyOut to:pg right:YES h:56.0f];
+
+    [self addCard:[self actionCard:OBFNS("Copy Key") action:@selector(onCopyGeneratedKey)]
+                to:pg right:YES h:38.0f];
 
     return pg;
 }
@@ -581,9 +974,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [p addSubview:tabs];
 
     NSArray<NSArray<NSString*>*>* defs = @[
-        @[OBFNS("RAGE"), @"flame.fill"],
-        @[OBFNS("ESP"),  @"eye.fill"],
-        @[OBFNS("MISC"), @"gearshape.fill"],
+        @[OBFNS("ESP"),    @"eye.fill"],
+        @[OBFNS("AIM"),    @"scope"],
+        @[OBFNS("RAGE"),   @"flame.fill"],
+        @[OBFNS("DEVICE"), @"iphone"],
     ];
     NSMutableArray<UIView*>* tvs = [NSMutableArray array];
     NSMutableArray<UIView*>* icons = [NSMutableArray array];
@@ -618,19 +1012,45 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [p addSubview:content];
     self.content = content;
 
-    self.pages = @[[self buildRAGE], [self buildESP], [self buildMISC]];
-    for (DCPanelPage* page in self.pages) [content addSubview:page.view];
+    self.pages = @[[self buildESP], [self buildAIM], [self buildRAGE], [self buildDEVICE]];
+    for (DCPanelPage* page in self.pages) {
+        page.view.hidden = YES;
+        [content addSubview:page.view];
+    }
 
-    self.activeTab = 0;
-    [self showTab:0];
+    self.activeTab = -1;
+    [self showTab:0 animated:NO];
     self.panel.bounds = CGRectMake(0.0f, 0.0f, 480.0f, 360.0f);
     [self layoutContents];
 }
 
-- (void)showTab:(NSInteger)idx {
+- (void)showTab:(NSInteger)idx animated:(BOOL)animated {
+    if (idx == self.activeTab) return;
+    const NSInteger old = self.activeTab;
+    self.activeTab = idx;
     for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) {
-        self.pages[i].view.hidden = (i != idx);
+        if (i != idx) self.pages[i].view.hidden = YES;
     }
+    UIView* nv = self.pages[idx].view;
+    nv.hidden = NO;
+    if (animated && old >= 0) {
+        nv.alpha = 0.0f;
+        const CGFloat dir = (idx > old) ? 1.0f : -1.0f;
+        nv.transform = CGAffineTransformMakeTranslation(14.0f * dir, 0.0f);
+        [UIView animateWithDuration:0.24
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut |
+                                    UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+                             nv.alpha = 1.0f;
+                             nv.transform = CGAffineTransformIdentity;
+                         }
+                         completion:nil];
+    } else {
+        nv.alpha = 1.0f;
+        nv.transform = CGAffineTransformIdentity;
+    }
+
     for (NSInteger i = 0; i < (NSInteger)self.tabViews.count; i++) {
         const BOOL sel = (i == idx);
         UIView* tv = self.tabViews[i];
@@ -642,32 +1062,29 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         ti.tintColor = sel ? dcAccent2() : dcDim();
         tl.textColor = sel ? dcText() : dcDim();
     }
+
+    if (animated && self.visible) [self refreshStatus];
 }
 
 - (void)onTab:(UIButton*)b {
     const NSInteger idx = b.tag - 100;
     if (idx < 0 || idx >= (NSInteger)self.pages.count) return;
-    self.activeTab = idx;
-    [self showTab:idx];
+    [self showTab:idx animated:YES];
+
+    // little press bounce on the tab
+    UIView* tv = self.tabViews[idx];
+    [UIView animateWithDuration:0.12
+                          delay:0
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ tv.transform = CGAffineTransformMakeScale(1.06f, 1.06f); }
+                     completion:^(BOOL f) {
+                         [UIView animateWithDuration:0.18 animations:^{
+                             tv.transform = CGAffineTransformIdentity;
+                         }];
+                     }];
 }
 
 #pragma mark - Layout
-
-- (CGPoint)clampCenter:(CGPoint)c {
-    const CGRect b = self.bounds;
-    const UIEdgeInsets sa = self.safeAreaInsets;
-    const CGFloat halfW = self.panel.bounds.size.width * 0.5f;
-    const CGFloat halfH = self.panel.bounds.size.height * 0.5f;
-    CGFloat minX = sa.left + halfW;
-    CGFloat maxX = b.size.width - sa.right - halfW;
-    CGFloat minY = sa.top + halfH;
-    CGFloat maxY = b.size.height - sa.bottom - halfH;
-    if (minX > maxX) { minX = maxX = b.size.width * 0.5f; }
-    if (minY > maxY) { minY = maxY = b.size.height * 0.5f; }
-    c.x = MAX(minX, MIN(maxX, c.x));
-    c.y = MAX(minY, MIN(maxY, c.y));
-    return c;
-}
 
 - (void)placePanel {
     const CGRect b = self.bounds;
@@ -690,10 +1107,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     CGPoint center = CGPointMake(sa.left + (b.size.width - sa.left - sa.right) * 0.5f,
                                  sa.top + (b.size.height - sa.top - sa.bottom) * 0.5f);
-    if (self.hasCustomCenter) {
-        center = [self clampCenter:self.customCenter];
-        self.customCenter = center;
-    }
+    if (self.hasCustomCenter) center = self.customCenter;
     self.panel.center = center;
     [self layoutContents];
 }
@@ -760,9 +1174,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
             UILabel* tl = (UILabel*)[tv viewWithTag:21];
             UIButton* tb = (UIButton*)[tv viewWithTag:100 + i];
             ti.frame = CGRectMake((tv.bounds.size.width - 13.0f * s) * 0.5f,
-                                  3.0f * s, 13.0f * s, 13.0f * s);
-            tl.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightBold];
-            tl.frame = CGRectMake(0.0f, 16.5f * s, tv.bounds.size.width, 10.0f * s);
+                                  2.5f * s, 13.0f * s, 13.0f * s);
+            tl.font = [UIFont systemFontOfSize:6.8f * s weight:UIFontWeightBold];
+            tl.frame = CGRectMake(0.0f, 15.5f * s, tv.bounds.size.width, 10.0f * s);
             tb.frame = tv.bounds;
         }
     }
@@ -800,6 +1214,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UILabel* lbl = (UILabel*)[c viewWithTag:2];
     UIView* ctl  = [c viewWithTag:3];
     UILabel* val = (UILabel*)[c viewWithTag:4];
+    UILabel* title = (UILabel*)[c viewWithTag:5];
+    UILabel* value = (UILabel*)[c viewWithTag:6];
+    UIButton* btn7 = (UIButton*)[c viewWithTag:7];
+    UILabel* info = (UILabel*)[c viewWithTag:8];
 
     if (c.tag == 101) { // switch
         c.layer.cornerRadius = 10.0f * s;
@@ -818,11 +1236,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         ctl.frame = CGRectMake(10.0f * s, 24.0f * s, w - 20.0f * s, 26.0f * s);
     } else if (c.tag == 103) { // status
         c.layer.cornerRadius = 10.0f * s;
-        UILabel* t = (UILabel*)[c viewWithTag:5];
         UILabel* st = (UILabel*)[c viewWithTag:6];
         UILabel* m = (UILabel*)[c viewWithTag:7];
-        t.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightHeavy];
-        t.frame = CGRectMake(10.0f * s, 7.0f * s, w - 20.0f * s, 12.0f * s);
+        title.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(10.0f * s, 7.0f * s, w - 20.0f * s, 12.0f * s);
         st.font = [UIFont monospacedDigitSystemFontOfSize:10.5f * s weight:UIFontWeightBold];
         st.frame = CGRectMake(10.0f * s, 19.0f * s, w - 20.0f * s, 16.0f * s);
         m.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightMedium];
@@ -835,9 +1252,34 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         b.frame = CGRectMake(6.0f * s, 5.0f * s, w - 12.0f * s, h - 10.0f * s);
     } else if (c.tag == 105) { // info text
         c.layer.cornerRadius = 10.0f * s;
-        UILabel* l = (UILabel*)[c viewWithTag:8];
-        l.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightMedium];
-        l.frame = CGRectMake(10.0f * s, 8.0f * s, w - 20.0f * s, h - 16.0f * s);
+        info.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightMedium];
+        info.frame = CGRectMake(10.0f * s, 8.0f * s, w - 20.0f * s, h - 16.0f * s);
+    } else if (c.tag == 106) { // value card
+        c.layer.cornerRadius = 10.0f * s;
+        title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s, 11.0f * s);
+        value.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBold];
+        value.frame = CGRectMake(10.0f * s, 17.0f * s, w - 20.0f * s, h - 21.0f * s);
+    } else if (c.tag == 107) { // device id card
+        c.layer.cornerRadius = 10.0f * s;
+        title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s, 11.0f * s);
+        value.font = [UIFont monospacedDigitSystemFontOfSize:8.5f * s weight:UIFontWeightSemibold];
+        value.frame = CGRectMake(10.0f * s, 18.0f * s, w - 20.0f * s - 44.0f * s, h - 22.0f * s);
+        if (btn7) {
+            btn7.frame = CGRectMake(w - 10.0f * s - 40.0f * s, 18.0f * s, 40.0f * s, h - 24.0f * s);
+            btn7.titleLabel.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightBold];
+        }
+    } else if (c.tag == 108) { // input card
+        c.layer.cornerRadius = 10.0f * s;
+        title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
+        title.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s, 11.0f * s);
+        value.font = [UIFont monospacedSystemFontOfSize:8.5f * s weight:UIFontWeightMedium];
+        value.frame = CGRectMake(8.0f * s, 18.0f * s, w - 16.0f * s, h - 23.0f * s);
+        if ([value isKindOfClass:[UITextField class]]) {
+            UITextField* tf = (UITextField*)value;
+            tf.layer.cornerRadius = 6.0f * s;
+        }
     }
 }
 
@@ -849,14 +1291,41 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 - (void)onHeaderPan:(UIPanGestureRecognizer*)g {
+    const CGPoint tr = [g translationInView:self];
     if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
-        CGPoint t = [g translationInView:self];
         [g setTranslation:CGPointZero inView:self];
-        CGPoint c = CGPointMake(self.panel.center.x + t.x, self.panel.center.y + t.y);
-        c = [self clampCenter:c];
+        // Free dragging: no clamping to the screen edges.
+        CGPoint c = CGPointMake(self.panel.center.x + tr.x, self.panel.center.y + tr.y);
         self.hasCustomCenter = YES;
         self.customCenter = c;
         self.panel.center = c;
+
+        // Liquid glass reacts to the movement: the blobs lag behind the panel
+        // and the sheen catches the motion.
+        const CGFloat tx = MAX(-14.0f, MIN(14.0f, -tr.x * 2.2f));
+        const CGFloat ty = MAX(-14.0f, MIN(14.0f, -tr.y * 2.2f));
+        self.liquidBack.transform = CGAffineTransformMakeTranslation(tx, ty);
+        self.sheen.opacity = 1.6f;
+        if (g.state == UIGestureRecognizerStateBegan) {
+            [UIView animateWithDuration:0.16 animations:^{
+                self.panel.transform = CGAffineTransformMakeScale(1.012f, 1.012f);
+            }];
+        }
+    }
+    if (g.state == UIGestureRecognizerStateEnded ||
+        g.state == UIGestureRecognizerStateCancelled ||
+        g.state == UIGestureRecognizerStateFailed) {
+        [UIView animateWithDuration:0.55
+                              delay:0.0
+             usingSpringWithDamping:0.55
+              initialSpringVelocity:0.9
+                            options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+                             self.liquidBack.transform = CGAffineTransformIdentity;
+                             self.panel.transform = CGAffineTransformIdentity;
+                             self.sheen.opacity = 1.0f;
+                         }
+                         completion:nil];
     }
 }
 
@@ -910,10 +1379,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.visible = YES;
     self.panel.hidden = NO;
     self.panel.alpha = 0.0f;
-    self.panel.transform = CGAffineTransformMakeScale(0.96f, 0.96f);
-    [UIView animateWithDuration:0.18
+    self.panel.transform = CGAffineTransformMakeScale(0.92f, 0.92f);
+    [UIView animateWithDuration:0.42
                           delay:0.0
-                        options:UIViewAnimationOptionBeginFromCurrentState
+         usingSpringWithDamping:0.78
+          initialSpringVelocity:0.55
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
                      animations:^{
                          self.panel.alpha = 1.0f;
                          self.panel.transform = CGAffineTransformIdentity;
@@ -925,12 +1397,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)closePanel {
     if (!self.visible) return;
     self.visible = NO;
-    [UIView animateWithDuration:0.15
+    [UIView animateWithDuration:0.18
                           delay:0.0
-                        options:UIViewAnimationOptionBeginFromCurrentState
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionCurveEaseIn
                      animations:^{
                          self.panel.alpha = 0.0f;
-                         self.panel.transform = CGAffineTransformMakeScale(0.96f, 0.96f);
+                         self.panel.transform = CGAffineTransformMakeScale(0.94f, 0.94f);
                      }
                      completion:^(BOOL finished) {
                          if (self.visible) return;
@@ -945,19 +1418,71 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)refreshStatus {
     if (!self.visible) return;
     for (void (^sync)(void) in self.syncs) sync();
+    [self refreshDevice];
 
     if (CFAbsoluteTimeGetCurrent() < _statusHoldUntil) return;
-    self.statusLabel.text = [NSString stringWithFormat:@"entities: %lu · %s",
-                             (unsigned long)gEntities.size(), game::resolverLabel()];
+    if (self.statusLabel) {
+        self.statusLabel.text = [NSString stringWithFormat:@"entities: %lu · %s",
+                                 (unsigned long)gEntities.size(), game::resolverLabel()];
+    }
 
-    NSString* sum = [NSString stringWithUTF8String:game::resolvedSummary()];
-    if (!sum) sum = @"";
-    if (sum.length > 200) sum = [[sum substringToIndex:200] stringByAppendingString:@"..."];
-    self.summaryLabel.text = sum;
+    if (self.summaryLabel) {
+        NSString* sum = [NSString stringWithUTF8String:game::resolvedSummary()];
+        if (!sum) sum = @"";
+        if (sum.length > 200) sum = [[sum substringToIndex:200] stringByAppendingString:@"..."];
+        self.summaryLabel.text = sum;
+    }
+}
+
+- (void)refreshDevice {
+    // Battery
+    UIDevice* dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled) dev.batteryMonitoringEnabled = YES;
+    const float lvl = dev.batteryLevel;
+    if (self.batteryValue) {
+        if (lvl < 0.0f) {
+            self.batteryValue.text = OBFNS("unknown");
+        } else {
+            NSString* st = @"";
+            if (dev.batteryState == UIDeviceBatteryStateCharging) st = OBFNS(" · charging");
+            else if (dev.batteryState == UIDeviceBatteryStateFull) st = OBFNS(" · full");
+            self.batteryValue.text = [NSString stringWithFormat:@"%.0f%%%@",
+                                      lvl * 100.0f, st];
+        }
+    }
+
+    // Key remaining
+    if (self.keyValue) {
+        const double exp = key::expiry();
+        const double now = (double)time(nullptr);
+        if (exp <= now || !key::active()) {
+            self.keyValue.text = OBFNS("expired");
+        } else {
+            long long left = (long long)(exp - now);
+            const long long days = left / 86400;
+            left %= 86400;
+            const long long hrs = left / 3600;
+            left %= 3600;
+            const long long mins = left / 60;
+            if (days > 0) {
+                self.keyValue.text = [NSString stringWithFormat:@"%lldd %02lld:%02lld", days, hrs, mins];
+            } else {
+                self.keyValue.text = [NSString stringWithFormat:@"%02lld:%02lld:%02lld",
+                                      hrs, mins, (left % 60)];
+            }
+        }
+    }
+
+    if (self.deviceIdValue) {
+        self.deviceIdValue.text = [NSString stringWithUTF8String:key::deviceId().c_str()];
+        if (self.genDeviceField && self.genDeviceField.text.length == 0) {
+            self.genDeviceField.text = self.deviceIdValue.text;
+        }
+    }
 }
 
 - (void)onDump {
-    self.statusLabel.text = @"collecting...";
+    self.statusLabel.text = OBFNS("collecting...");
     _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 5.0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -979,12 +1504,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         gCfg.aimHead = true;
         gCfg.humanize = false;
     } else {
-        gCfg.aimbot = false;
-        gCfg.silentAim = false;
         gCfg.humanize = true;
     }
 }
-
 - (void)onAimbot:(UISwitch*)s     { gCfg.aimbot = s.isOn; }
 - (void)onSilent:(UISwitch*)s     { gCfg.silentAim = s.isOn; }
 - (void)onHead:(UISwitch*)s       { gCfg.aimHead = s.isOn; }
@@ -993,10 +1515,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)onTeamCheck:(UISwitch*)s  { gCfg.teamCheck = s.isOn; }
 - (void)onESP:(UISwitch*)s        { gCfg.esp = s.isOn; }
 - (void)onBox:(UISwitch*)s        { gCfg.espBox = s.isOn; }
+- (void)onCorners:(UISwitch*)s    { gCfg.espCorners = s.isOn; }
+- (void)onSkeleton:(UISwitch*)s   { gCfg.espSkeleton = s.isOn; }
 - (void)onHealth:(UISwitch*)s     { gCfg.espHealth = s.isOn; }
 - (void)onHeadDot:(UISwitch*)s    { gCfg.espHeadDot = s.isOn; }
 - (void)onSnapline:(UISwitch*)s   { gCfg.espSnapline = s.isOn; }
 - (void)onFovCircle:(UISwitch*)s  { gCfg.showFov = s.isOn; }
+- (void)onDistText:(UISwitch*)s   { gCfg.espDistance = s.isOn; }
 - (void)onNoRecoil:(UISwitch*)s   { gCfg.noRecoil = s.isOn; }
 - (void)onAntiBan:(UISwitch*)s    { gCfg.antiBan = s.isOn; }
 
@@ -1010,9 +1535,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.fovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimFov];
 }
 
+- (void)onRageFov:(UISlider*)s {
+    gCfg.rageFov = roundf(s.value);
+    self.rageFovValue.text = [NSString stringWithFormat:@"%.0f", gCfg.rageFov];
+}
+
 - (void)onSmooth:(UISlider*)s {
     gCfg.aimSmooth = roundf(s.value);
-    self.smoothValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
+    self.speedValue.text = [NSString stringWithFormat:@"%.0f", gCfg.aimSmooth];
 }
 
 - (void)onMiss:(UISlider*)s {
@@ -1020,26 +1550,94 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.missValue.text = [NSString stringWithFormat:@"%.0f%%", roundf(s.value)];
 }
 
+- (void)onCopyDeviceId {
+    [UIPasteboard generalPasteboard].string =
+        [NSString stringWithUTF8String:key::deviceId().c_str()];
+    self.statusLabel.text = OBFNS("device id copied");
+    _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 2.0;
+}
+
+- (void)onGenDays:(UISlider*)s {
+    self.genDaysValue.text = [NSString stringWithFormat:@"%.0f d", roundf(s.value)];
+}
+
+- (void)onGenerateKey {
+    NSString* dev = self.genDeviceField.text ?: @"";
+    int d = self.genDaysSlider ? (int)roundf(self.genDaysSlider.value) : 30;
+    if (d < 1) d = 1;
+    std::string k = key::makeKey(dev.UTF8String ?: "", d);
+    if (k.empty()) {
+        self.genKeyLabel.text = OBFNS("enter a device id");
+        return;
+    }
+    NSString* ks = [NSString stringWithUTF8String:k.c_str()];
+    self.generatedKey = ks;
+    self.genKeyLabel.text = ks;
+}
+
+- (void)onCopyGeneratedKey {
+    if (self.generatedKey.length == 0) return;
+    [UIPasteboard generalPasteboard].string = self.generatedKey;
+    self.statusLabel.text = OBFNS("key copied");
+    _statusHoldUntil = CFAbsoluteTimeGetCurrent() + 2.0;
+}
+
 @end
 
 static DCGlassPanelView* gMenuView = nil;
+static DCLockView*        gLockView = nil;
 static CGPoint gMenuCenter = {0, 0};
 static bool    gMenuCenterSet = false;
 
 namespace menu {
 
 void install() {
-    // The panel itself is built lazily on the first triple tap and torn down
-    // when closed, so its labels ("Rage Mode", "Silent Aim", ...) are not
-    // sitting in memory while the anti-cheat fingerprints the session.
+    // The panel is built lazily on the first open and torn down when closed.
 }
 
 bool isOpen() {
     return gMenuView ? gMenuView.visible : false;
 }
 
+bool lockVisible() {
+    return gLockView != nil;
+}
+
+void showLock(const char* message) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView* root = esp::rootView();
+        if (!root) return;
+        if (!gLockView) {
+            gLockView = [[DCLockView alloc] initWithFrame:root.bounds];
+            gLockView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [root addSubview:gLockView];
+            [gLockView refresh];
+        }
+        if (message && *message) {
+            gLockView.statusLabel.text = [NSString stringWithUTF8String:message];
+        }
+        [esp::window() makeKeyWindow];
+    });
+}
+
+void hideLock() {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gLockView) return;
+        [gLockView removeFromSuperview];
+        gLockView = nil;
+        if (!gMenuView || !gMenuView.visible) {
+            UIWindow* gw = esp::gameWindow();
+            if (gw) [gw makeKeyWindow];
+        }
+    });
+}
+
 void openFromTripleTap() {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!key::active() || gLockView) {
+            if (!key::active()) showLock(nullptr);
+            return;
+        }
         if (!gMenuView) {
             UIView* root = esp::rootView();
             if (!root) return;
@@ -1051,6 +1649,7 @@ void openFromTripleTap() {
             }
             [root addSubview:gMenuView];
         }
+        [esp::window() makeKeyWindow];
         [gMenuView showPanel];
     });
 }
@@ -1063,6 +1662,10 @@ void destroyIfClosed() {
     }
     [gMenuView removeFromSuperview];
     gMenuView = nil;
+    if (!gLockView) {
+        UIWindow* gw = esp::gameWindow();
+        if (gw) [gw makeKeyWindow];
+    }
 }
 
 } // namespace menu

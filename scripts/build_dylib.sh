@@ -15,12 +15,15 @@ xcrun --sdk iphoneos clang++ \
   -isysroot "$SDK" \
   -I src \
   -dynamiclib \
-  -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
+  -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Security \
   -install_name @executable_path/Frameworks/dclient.dylib \
   -Wl,-dead_strip \
-  src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/dumper.mm \
+  src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/dumper.mm src/key.mm \
   -o "$OUT"
 
+# Strip local symbol names (antiban, dclient class helpers, ...) so a scanner
+# of the binary or of __LINKEDIT finds no telling names.
+strip -x "$OUT" 2>/dev/null || true
 codesign -s - --force "$OUT"
 file "$OUT"
 ls -lh "$OUT"

@@ -7,14 +7,39 @@
 #pragma mark - Watermark
 
 // Shimmering grey/black "dclient" watermark at the bottom of the screen.
+// Heavy expanded font, smaller size, wide letter spacing.
 @interface DCWatermarkView : UIView
 - (void)startShimmer;
 @end
+
+static UIFont* dcWatermarkFont(CGFloat size) {
+    if (@available(iOS 16.0, *)) {
+        if ([UIFont respondsToSelector:@selector(systemFontOfSize:weight:width:)]) {
+            UIFont* f = [UIFont systemFontOfSize:size weight:UIFontWeightBlack width:UIFontWidthExpanded];
+            if (f) return f;
+        }
+    }
+    UIFont* f = [UIFont fontWithName:@"AvenirNext-Heavy" size:size];
+    return f ?: [UIFont systemFontOfSize:size weight:UIFontWeightBlack];
+}
 
 @implementation DCWatermarkView {
     CAGradientLayer* _grad;
     CATextLayer* _text;
     CGFloat _fontSize;
+}
+
+- (NSAttributedString*)makeText {
+    UIFont* font = dcWatermarkFont(_fontSize);
+    NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
+    ps.alignment = NSTextAlignmentCenter;
+    return [[NSAttributedString alloc] initWithString:OBFNS("dclient")
+                                           attributes:@{
+        NSFontAttributeName: font,
+        NSKernAttributeName: @(1.6f),
+        NSForegroundColorAttributeName: [UIColor whiteColor],
+        NSParagraphStyleAttributeName: ps,
+    }];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -25,7 +50,7 @@
         self.userInteractionEnabled = NO;
         self.clipsToBounds = NO;
 
-        _fontSize = 26.0f;
+        _fontSize = 15.0f;
         _grad = [CAGradientLayer layer];
         _grad.colors = @[
             (__bridge id)[UIColor colorWithWhite:0.16f alpha:0.95].CGColor,
@@ -39,11 +64,7 @@
         [self.layer addSublayer:_grad];
 
         _text = [CATextLayer layer];
-        _text.string = OBFNS("dclient");
-        UIFont* font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightHeavy];
-        _text.font = (__bridge CFTypeRef)font.fontName;
-        _text.fontSize = _fontSize;
-        _text.foregroundColor = [UIColor whiteColor].CGColor;
+        _text.string = [self makeText];
         _text.alignmentMode = kCAAlignmentCenter;
         _text.contentsScale = [UIScreen mainScreen].scale;
         _text.frame = self.bounds;
@@ -57,7 +78,7 @@
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _grad.frame = self.bounds;
-    UIFont* font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightHeavy];
+    UIFont* font = dcWatermarkFont(_fontSize);
     CGFloat lineH = font.lineHeight + 2.0f;
     _text.frame = CGRectMake(0.0f, roundf((self.bounds.size.height - lineH) * 0.5f),
                              self.bounds.size.width, lineH);
@@ -85,30 +106,110 @@
 
 @implementation DCRenderView
 
+- (void)drawLine:(CGContextRef)ctx a:(const Vec2&)a b:(const Vec2&)b width:(CGFloat)w color:(UIColor*)c {
+    CGContextSetLineWidth(ctx, w);
+    CGContextSetStrokeColorWithColor(ctx, c.CGColor);
+    CGContextMoveToPoint(ctx, a.x, a.y);
+    CGContextAddLineToPoint(ctx, b.x, b.y);
+    CGContextStrokePath(ctx);
+}
+
+- (void)drawSkeleton:(CGContextRef)ctx entity:(const Entity&)e width:(CGFloat)w color:(UIColor*)col {
+    const CGFloat lineW = MAX(1.0f, w * 0.028f);
+
+    bool hasReal = e.bonesOnScreen[BoneId::kBoneHead];
+    for (int i = 0; i < BoneId::kBoneCount && !hasReal; i++) {
+        if (e.bonesOnScreen[i] && i != BoneId::kBoneHead) hasReal = true;
+    }
+
+    if (hasReal) {
+        static const int kPairs[][2] = {
+            {BoneId::kBoneHead, BoneId::kBoneNeck},
+            {BoneId::kBoneNeck, BoneId::kBoneChest},
+            {BoneId::kBoneChest, BoneId::kBoneSpine},
+            {BoneId::kBoneSpine, BoneId::kBonePelvis},
+            {BoneId::kBoneChest, BoneId::kBoneLShoulder},
+            {BoneId::kBoneLShoulder, BoneId::kBoneLElbow},
+            {BoneId::kBoneLElbow, BoneId::kBoneLHand},
+            {BoneId::kBoneChest, BoneId::kBoneRShoulder},
+            {BoneId::kBoneRShoulder, BoneId::kBoneRElbow},
+            {BoneId::kBoneRElbow, BoneId::kBoneRHand},
+            {BoneId::kBonePelvis, BoneId::kBoneLHip},
+            {BoneId::kBoneLHip, BoneId::kBoneLKnee},
+            {BoneId::kBoneLKnee, BoneId::kBoneLFoot},
+            {BoneId::kBonePelvis, BoneId::kBoneRHip},
+            {BoneId::kBoneRHip, BoneId::kBoneRKnee},
+            {BoneId::kBoneRKnee, BoneId::kBoneRFoot},
+        };
+        for (const auto& p : kPairs) {
+            if (!e.bonesOnScreen[p[0]] || !e.bonesOnScreen[p[1]]) continue;
+            [self drawLine:ctx a:e.bonesScreen[p[0]] b:e.bonesScreen[p[1]] width:lineW color:col];
+        }
+        return;
+    }
+
+    // Fallback stick figure built from the head / chest / feet points.
+    const Vec2 h = e.headScreen;
+    const Vec2 c = e.chestScreen;
+    const Vec2 f = e.feetScreen;
+    const CGFloat cx = (h.x + f.x) * 0.5f;
+    const CGFloat top = h.y;
+    const CGFloat bottom = f.y;
+    const CGFloat height = bottom - top;
+    if (height < 6.0f) return;
+    const CGFloat halfW = MAX(w * 0.22f, 6.0f);
+    const CGFloat chestY = c.y;
+    const CGFloat pelvisY = chestY + (bottom - chestY) * 0.42f;
+    const CGFloat handsY = chestY + (bottom - chestY) * 0.20f;
+
+    Vec2 neck = Vec2{cx, top + height * 0.12f};
+    Vec2 chest = Vec2{cx, chestY};
+    Vec2 pelvis = Vec2{cx, pelvisY};
+    Vec2 ls = Vec2{cx - halfW, chestY + height * 0.03f};
+    Vec2 rs = Vec2{cx + halfW, chestY + height * 0.03f};
+    Vec2 lh = Vec2{cx - halfW * 1.35f, handsY};
+    Vec2 rh = Vec2{cx + halfW * 1.35f, handsY};
+    Vec2 lf = Vec2{cx - halfW * 0.62f, bottom};
+    Vec2 rf = Vec2{cx + halfW * 0.62f, bottom};
+
+    [self drawLine:ctx a:h b:neck width:lineW color:col];
+    [self drawLine:ctx a:neck b:chest width:lineW color:col];
+    [self drawLine:ctx a:chest b:pelvis width:lineW color:col];
+    [self drawLine:ctx a:ls b:lh width:lineW color:col];
+    [self drawLine:ctx a:rs b:rh width:lineW color:col];
+    [self drawLine:ctx a:chest b:ls width:lineW color:col];
+    [self drawLine:ctx a:chest b:rs width:lineW color:col];
+    [self drawLine:ctx a:pelvis b:lf width:lineW color:col];
+    [self drawLine:ctx a:pelvis b:rf width:lineW color:col];
+
+    CGContextSetFillColorWithColor(ctx, col.CGColor);
+    const CGFloat hr = MAX(2.0f, height * 0.055f);
+    CGContextFillEllipseInRect(ctx, CGRectMake(h.x - hr, h.y - hr, hr * 2.0f, hr * 2.0f));
+}
+
 - (void)drawRect:(CGRect)rect {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (!ctx) return;
 
     const CGSize size = self.bounds.size;
     if (size.width < 1 || size.height < 1) return;
+    if (!key::active()) return;
 
-    // FOV circle (visible even when ESP is off).
-    if (gCfg.showFov && (gCfg.aimbot || gCfg.silentAim || gCfg.rage)) {
-        CGFloat r = gCfg.rage ? MIN(size.width, size.height) * 0.5f : gCfg.aimFov;
-        if (r > 2.0f) {
-            CGContextSetLineWidth(ctx, 1.2f);
-            CGContextSetStrokeColorWithColor(ctx,
-                [UIColor colorWithWhite:0.78f alpha:0.55f].CGColor);
-            CGContextStrokeEllipseInRect(ctx,
-                CGRectMake(size.width * 0.5f - r, size.height * 0.5f - r, r * 2.0f, r * 2.0f));
-        }
+    // Aim area (FOV) circle. Always follows the FOV slider of the active mode.
+    if (gCfg.showFov) {
+        CGFloat r = gCfg.rage ? gCfg.rageFov : gCfg.aimFov;
+        r = MAX(4.0f, r);
+        CGContextSetLineWidth(ctx, 1.2f);
+        CGContextSetStrokeColorWithColor(ctx,
+            [UIColor colorWithWhite:0.78f alpha:0.55f].CGColor);
+        CGContextStrokeEllipseInRect(ctx,
+            CGRectMake(size.width * 0.5f - r, size.height * 0.5f - r, r * 2.0f, r * 2.0f));
     }
 
     if (!gCfg.esp) return;
 
     const float maxDist = gCfg.espDistanceLimit > 1.0f ? gCfg.espDistanceLimit : 1.0f;
 
-    CGContextSetLineWidth(ctx, 1.2f);
     CGContextSetShouldAntialias(ctx, YES);
 
     for (const Entity& e : gEntities) {
@@ -129,15 +230,38 @@
         UIColor* col = [UIColor colorWithWhite:0.95f - 0.35f * t alpha:0.95f];
 
         if (gCfg.espSnapline) {
+            CGContextSetLineWidth(ctx, 1.1f);
+            CGContextSetStrokeColorWithColor(ctx, [col colorWithAlphaComponent:0.45f].CGColor);
             CGContextMoveToPoint(ctx, size.width * 0.5f, size.height);
             CGContextAddLineToPoint(ctx, e.feetScreen.x, e.feetScreen.y);
-            CGContextSetStrokeColorWithColor(ctx, [col colorWithAlphaComponent:0.45f].CGColor);
             CGContextStrokePath(ctx);
         }
 
         if (gCfg.espBox) {
+            CGContextSetLineWidth(ctx, 1.2f);
             CGContextSetStrokeColorWithColor(ctx, col.CGColor);
             CGContextStrokeRect(ctx, CGRectMake(x, y, w, h));
+        }
+
+        if (gCfg.espCorners) {
+            const CGFloat cl = MIN(w * 0.28f, h * 0.18f);
+            const CGFloat lw = 1.8f;
+            CGContextSetLineWidth(ctx, lw);
+            CGContextSetStrokeColorWithColor(ctx, col.CGColor);
+            const CGFloat l = x, r = x + w, tp = y, bt = y + h;
+            CGContextMoveToPoint(ctx, l, tp + cl); CGContextAddLineToPoint(ctx, l, tp);
+            CGContextAddLineToPoint(ctx, l + cl, tp);
+            CGContextMoveToPoint(ctx, r - cl, tp); CGContextAddLineToPoint(ctx, r, tp);
+            CGContextAddLineToPoint(ctx, r, tp + cl);
+            CGContextMoveToPoint(ctx, l, bt - cl); CGContextAddLineToPoint(ctx, l, bt);
+            CGContextAddLineToPoint(ctx, l + cl, bt);
+            CGContextMoveToPoint(ctx, r - cl, bt); CGContextAddLineToPoint(ctx, r, bt);
+            CGContextAddLineToPoint(ctx, r, bt - cl);
+            CGContextStrokePath(ctx);
+        }
+
+        if (gCfg.espSkeleton) {
+            [self drawSkeleton:ctx entity:e width:w color:[col colorWithAlphaComponent:0.9f]];
         }
 
         if (gCfg.espHeadDot) {
@@ -163,16 +287,31 @@
             CGContextFillRect(ctx, CGRectMake(x - 7.0f, y + (h - bh), bw, bh));
         }
 
+        // Texts are drawn clipped to the entity's own box, so they always stay
+        // inside it, even when the box is only a few points wide.
+        const CGFloat fs = MIN(11.0f, MAX(7.0f, w * 0.26f));
+        CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx, CGRectMake(x, y, w, h));
+
         if (gCfg.espDistance) {
-            NSString* txt = [NSString stringWithFormat:@"%.0f m", e.dist];
+            NSString* txt = [NSString stringWithFormat:@"%.0fm", e.dist];
             NSDictionary* attrs = @{
-                NSFontAttributeName: [UIFont systemFontOfSize:10.0f weight:UIFontWeightSemibold],
+                NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:fs weight:UIFontWeightBold],
                 NSForegroundColorAttributeName: col,
             };
-            CGSize ts = [txt sizeWithAttributes:attrs];
-            [txt drawAtPoint:CGPointMake(e.headScreen.x - ts.width * 0.5f, y - ts.height - 2.0f)
-              withAttributes:attrs];
+            [txt drawAtPoint:CGPointMake(x + 3.0f, y + 2.0f) withAttributes:attrs];
         }
+
+        if (gCfg.espHealth) {
+            NSString* hpTxt = [NSString stringWithFormat:@"%.0f", e.hp];
+            NSDictionary* attrs = @{
+                NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:fs weight:UIFontWeightSemibold],
+                NSForegroundColorAttributeName: [col colorWithAlphaComponent:0.85f],
+            };
+            CGSize ts = [hpTxt sizeWithAttributes:attrs];
+            [hpTxt drawAtPoint:CGPointMake(x + 3.0f, y + h - ts.height - 2.0f) withAttributes:attrs];
+        }
+        CGContextRestoreGState(ctx);
     }
 }
 
@@ -186,7 +325,7 @@
 @implementation DCSurfaceWindow
 
 - (BOOL)canBecomeKeyWindow {
-    return NO;
+    return YES;
 }
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
@@ -216,7 +355,12 @@ static double           gLast   = 0.0;
     gLast = now;
 
     static unsigned frame = 0;
-    if ((++frame % 90u) == 0u) antiban::tick();
+    frame++;
+    if ((frame % 20u) == 0u) antiban::tick();
+    if ((frame % 30u) == 0u) {
+        key::tick();
+        if (!key::active() && !menu::lockVisible()) menu::showLock(nullptr);
+    }
 
     game::tick();
     aim::tick(dt);
@@ -277,10 +421,10 @@ static void dc_createOverlay(void) {
     gESP = esp;
 
     // Shimmering "dclient" watermark at the bottom of the screen.
-    const CGFloat wmW = 220.0f, wmH = 34.0f;
+    const CGFloat wmW = 220.0f, wmH = 30.0f;
     DCWatermarkView* wm = [[DCWatermarkView alloc] initWithFrame:
         CGRectMake((vc.view.bounds.size.width - wmW) * 0.5f,
-                   vc.view.bounds.size.height - wmH - 18.0f, wmW, wmH)];
+                   vc.view.bounds.size.height - wmH - 16.0f, wmW, wmH)];
     wm.autoresizingMask = UIViewAutoresizingFlexibleTopMargin |
                           UIViewAutoresizingFlexibleLeftMargin |
                           UIViewAutoresizingFlexibleRightMargin;
@@ -292,6 +436,9 @@ static void dc_createOverlay(void) {
     gWindow = w;
 
     dc_startDisplayLink();
+
+    key::tick();
+    if (!key::active()) menu::showLock(nullptr);
 }
 
 namespace esp {
@@ -325,6 +472,13 @@ UIView* rootView() {
 
 UIWindow* window() {
     return gWindow;
+}
+
+UIWindow* gameWindow() {
+    for (UIWindow* w in [UIApplication sharedApplication].windows) {
+        if (w != gWindow) return w;
+    }
+    return nil;
 }
 
 } // namespace esp

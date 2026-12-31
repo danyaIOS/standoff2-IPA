@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,8 @@ struct Runtime {
     void* fAlive = nullptr;
     void* fDead = nullptr;
     void* fLocal = nullptr;
+    void* fBones[BoneId::kBoneCount] = {};
+    int   nBones = 0;
 
     // camera / view
     void* cam = nullptr;
@@ -273,6 +276,116 @@ const char* className(void* klass) {
     return n ? n : "?";
 }
 
+// ---- bone field discovery (Transform fields on BipedMap / PlayerController) --
+
+std::string normName(const char* s) {
+    std::string out;
+    if (!s) return out;
+    for (const char* p = s; *p; p++) {
+        const char c = (char)tolower((unsigned char)*p);
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) out.push_back(c);
+    }
+    return out;
+}
+
+bool has(const std::string& s, const char* sub) {
+    return s.find(sub) != std::string::npos;
+}
+
+int boneIdForName(const char* raw) {
+    const std::string n = normName(raw);
+    if (n.empty()) return -1;
+    if (has(n, "head")) return BoneId::kBoneHead;
+    if (has(n, "neck")) return BoneId::kBoneNeck;
+
+    bool left = has(n, "left") || has(n, "larm") || has(n, "lhand") ||
+                has(n, "lshoulder") || has(n, "lupperarm") || has(n, "lforearm") ||
+                has(n, "lelbow") || has(n, "lupleg") || has(n, "lthigh") ||
+                has(n, "lleg") || has(n, "lcalf") || has(n, "lfoot") || has(n, "lknee") ||
+                has(n, "shoulder") || has(n, "arm") || has(n, "hand") ||
+                has(n, "leg") || has(n, "foot") || has(n, "thigh") || has(n, "calf") ||
+                has(n, "knee") || has(n, "elbow") ? true : false;
+    bool right = has(n, "right") || has(n, "rarm") || has(n, "rhand") ||
+                 has(n, "rshoulder") || has(n, "rupperarm") || has(n, "rforearm") ||
+                 has(n, "relbow") || has(n, "rupleg") || has(n, "rthigh") ||
+                 has(n, "rleg") || has(n, "rcalf") || has(n, "rfoot") || has(n, "rknee");
+    bool isLeft = false, isRight = false;
+    if (has(n, "left") || has(n, "larm") || has(n, "lhand") || has(n, "lshoulder") ||
+        has(n, "lupperarm") || has(n, "lforearm") || has(n, "lelbow") ||
+        has(n, "lupleg") || has(n, "lthigh") || has(n, "lleg") || has(n, "lcalf") ||
+        has(n, "lfoot") || has(n, "lknee")) isLeft = true;
+    if (has(n, "right") || has(n, "rarm") || has(n, "rhand") || has(n, "rshoulder") ||
+        has(n, "rupperarm") || has(n, "rforearm") || has(n, "relbow") ||
+        has(n, "rupleg") || has(n, "rthigh") || has(n, "rleg") || has(n, "rcalf") ||
+        has(n, "rfoot") || has(n, "rknee")) isRight = true;
+    if (!isLeft && has(n, "l") && n[0] == 'l') isLeft = true;
+    if (!isRight && n[0] == 'r' && (has(n, "arm") || has(n, "hand") || has(n, "leg") ||
+                                    has(n, "foot") || has(n, "thigh") || has(n, "calf") ||
+                                    has(n, "knee") || has(n, "shoulder") || has(n, "elbow")))
+        isRight = true;
+    (void)left; (void)right;
+
+    if (has(n, "spine") || has(n, "chest")) {
+        if (has(n, "chest")) return BoneId::kBoneChest;
+        if (has(n, "spine4") || has(n, "spine3") || has(n, "spine2") || has(n, "upper")) {
+            return BoneId::kBoneChest;
+        }
+        return BoneId::kBoneSpine;
+    }
+    if (has(n, "pelvis") || has(n, "hips") || n == "hip" || has(n, "root")) {
+        if (has(n, "foot") || has(n, "leg") || has(n, "thigh")) { /* fallthrough legs */ }
+        else return BoneId::kBonePelvis;
+    }
+    if (has(n, "hand")) {
+        if (isLeft) return BoneId::kBoneLHand;
+        if (isRight) return BoneId::kBoneRHand;
+    }
+    if (has(n, "forearm") || has(n, "lowerarm") || has(n, "elbow")) {
+        if (isLeft) return BoneId::kBoneLElbow;
+        if (isRight) return BoneId::kBoneRElbow;
+    }
+    if (has(n, "shoulder") || has(n, "upperarm") || has(n, "arm")) {
+        if (isLeft) return BoneId::kBoneLShoulder;
+        if (isRight) return BoneId::kBoneRShoulder;
+    }
+    if (has(n, "foot")) {
+        if (isLeft) return BoneId::kBoneLFoot;
+        if (isRight) return BoneId::kBoneRFoot;
+    }
+    if (has(n, "calf") || has(n, "lowerleg") || has(n, "knee")) {
+        if (isLeft) return BoneId::kBoneLKnee;
+        if (isRight) return BoneId::kBoneRKnee;
+    }
+    if (has(n, "thigh") || has(n, "upperleg") || has(n, "upleg")) {
+        if (isLeft) return BoneId::kBoneLHip;
+        if (isRight) return BoneId::kBoneRHip;
+    }
+    return -1;
+}
+
+void scanBoneFields(void* klass) {
+    if (!klass || !api.class_get_fields || !api.field_get_name ||
+        !api.field_get_type || !api.type_get_name) return;
+    void* iter = nullptr;
+    void* f = nullptr;
+    int guard = 0;
+    while ((f = api.class_get_fields(klass, &iter)) != nullptr && guard++ < 1000) {
+        void* t = api.field_get_type(f);
+        if (!t) continue;
+        char* tn = api.type_get_name(t);
+        if (!tn) continue;
+        const bool isTransform = strstr(tn, "Transform") != nullptr;
+        if (api.free_mem) api.free_mem(tn);
+        if (!isTransform) continue;
+        const char* fn = api.field_get_name(f);
+        const int id = boneIdForName(fn);
+        if (id < 0 || id >= BoneId::kBoneCount) continue;
+        if (R.fBones[id]) continue;
+        R.fBones[id] = f;
+        R.nBones++;
+    }
+}
+
 void resolveLocked() {
     if (R.resolved) return;
     const double now = nowSec();
@@ -355,13 +468,17 @@ void resolveLocked() {
         }
     }
 
+    R.nBones = 0;
+    for (int i = 0; i < BoneId::kBoneCount; i++) R.fBones[i] = nullptr;
+    if (R.kBiped) scanBoneFields(R.kBiped);
+
     R.resolved = true;
 
     char buf[384];
     snprintf(buf, sizeof(buf),
-             "player=%s biped=%s recoil=%s hp=%d head=%d team=%d local=%d find=%s",
+             "player=%s biped=%s recoil=%s hp=%d head=%d bones=%d team=%d local=%d find=%s",
              className(R.kPlayer), className(R.kBiped), className(R.kRecoil),
-             R.nHealth, R.nHead, R.fTeam ? 1 : 0, R.fLocal ? 1 : 0,
+             R.nHealth, R.nHead, R.nBones, R.fTeam ? 1 : 0, R.fLocal ? 1 : 0,
              R.miFindObjects ? "FindObjectsOfType" : "FindObjectsByType");
     R.summary = buf;
 }
@@ -584,19 +701,20 @@ void tick() {
         const float d = (feet - R.camPos).length();
         if (d > offsets::kMaxCollectDist) continue;
 
-        Vec3 head(feet.x, feet.y + offsets::kHeadHeight, feet.z);
-        if (R.kBiped && R.typeBiped && R.nHead > 0 && R.miGetComponent) {
+        void* biped = nullptr;
+        if (R.kBiped && R.typeBiped && R.miGetComponent && (R.nHead > 0 || R.nBones > 0)) {
             void* typeArg = R.typeBiped;
             void* params[1] = { &typeArg };
-            void* biped = invokeM(R.miGetComponent, pl, params);
-            if (biped) {
-                for (int k = 0; k < R.nHead; k++) {
-                    Vec3 h;
-                    if (fieldVec3(biped, R.fHead[k], h) &&
-                        (h.x != 0.0f || h.y != 0.0f || h.z != 0.0f)) {
-                        head = h;
-                        break;
-                    }
+            biped = invokeM(R.miGetComponent, pl, params);
+        }
+        Vec3 head(feet.x, feet.y + offsets::kHeadHeight, feet.z);
+        if (biped && R.nHead > 0) {
+            for (int k = 0; k < R.nHead; k++) {
+                Vec3 h;
+                if (fieldVec3(biped, R.fHead[k], h) &&
+                    (h.x != 0.0f || h.y != 0.0f || h.z != 0.0f)) {
+                    head = h;
+                    break;
                 }
             }
         }
@@ -615,9 +733,35 @@ void tick() {
             if (fieldInt(pl, R.fTeam, tv)) e.team = tv;
         }
 
+        if (biped && gCfg.esp && gCfg.espSkeleton && R.nBones > 0 && api.field_get_value) {
+            for (int b = 0; b < BoneId::kBoneCount; b++) {
+                if (!R.fBones[b]) continue;
+                void* trObj = nullptr;
+                api.field_get_value(biped, R.fBones[b], &trObj);
+                if (!trObj) continue;
+                Vec3 bp;
+                if (invokeVec3(R.miGetPos, trObj, nullptr, bp)) {
+                    e.bones[b] = bp;
+                    e.bonesMask[b] = true;
+                }
+            }
+            if (e.bonesMask[BoneId::kBoneHead]) e.head = e.bones[BoneId::kBoneHead];
+        }
+
         e.onScreen = w2s(e.head, e.headScreen) &&
                      w2s(e.chest, e.chestScreen) &&
                      w2s(e.feet, e.feetScreen);
+
+        if (gCfg.esp && gCfg.espSkeleton) {
+            for (int b = 0; b < BoneId::kBoneCount; b++) {
+                if (!e.bonesMask[b]) continue;
+                Vec2 bs;
+                if (w2s(e.bones[b], bs)) {
+                    e.bonesScreen[b] = bs;
+                    e.bonesOnScreen[b] = true;
+                }
+            }
+        }
 
         bool flagLocal = false;
         if (R.fLocal) fieldBool(pl, R.fLocal, flagLocal);

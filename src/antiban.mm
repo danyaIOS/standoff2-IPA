@@ -227,8 +227,8 @@ IMP gOrigResourceValues = nullptr;
 IMP gOrigDataFile = nullptr;
 IMP gOrigDataFileOpts = nullptr;
 IMP gOrigEnvironment = nullptr;
-IMP gOrigIDFV = nullptr;
-IMP gOrigDevName = nullptr;
+IMP gOrigKeyWindow = nullptr;
+IMP gOrigSceneKeyWindow = nullptr;
 IMP gOrigBunPathRes = nullptr;
 IMP gOrigBunPathResDir = nullptr;
 IMP gOrigBunPathsRes = nullptr;
@@ -236,60 +236,54 @@ IMP gOrigBunURLRes = nullptr;
 IMP gOrigBunURLResSub = nullptr;
 IMP gOrigBunURLsRes = nullptr;
 
-CFAbsoluteTime gTapTime[3] = {0, 0, 0};
-CGPoint gTapPoint[3] = {{0, 0}, {0, 0}, {0, 0}};
-int gTapCount = 0;
+// ---- double tap with three fingers ----------------------------------------
 
-void handleTouchEndForTripleTap(UITouch* t) {
-    if (!t) return;
-    if (menu::isOpen()) {
-        gTapCount = 0;
+bool gThreeActive = false;
+CFAbsoluteTime gThreeStart = 0;
+CFAbsoluteTime gLastThreeTap = 0;
+
+void handleThreeFingerEvent(UIEvent* event, CFAbsoluteTime now) {
+    NSSet<UITouch*>* touches = event.allTouches;
+    int active = 0;
+    bool ended = false;
+    for (UITouch* t in touches) {
+        const UITouchPhase p = t.phase;
+        if (p == UITouchPhaseBegan || p == UITouchPhaseMoved || p == UITouchPhaseStationary) {
+            active++;
+        } else if (p == UITouchPhaseEnded || p == UITouchPhaseCancelled) {
+            ended = true;
+        }
+    }
+    gFiring.store(active > 0);
+
+    if (!gThreeActive) {
+        if (active >= 3 && !menu::isOpen() && !menu::lockVisible()) {
+            gThreeActive = true;
+            gThreeStart = now;
+        }
         return;
     }
-    if (t.type != UITouchTypeDirect) return;
 
-    // nil view = touch coordinates in the window (the game's full-screen window).
-    const CGPoint p = [t locationInView:nil];
-    const CGPoint prev = [t previousLocationInView:nil];
-    const CGFloat mvx = p.x - prev.x;
-    const CGFloat mvy = p.y - prev.y;
-    if (mvx * mvx + mvy * mvy > 24.0f * 24.0f) {
-        gTapCount = 0; // a drag, not a tap
+    if (now - gThreeStart > 0.55) {
+        gThreeActive = false;
         return;
     }
-
-    const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (gTapCount > 0) {
-        const CFAbsoluteTime dt = now - gTapTime[gTapCount - 1];
-        const CGFloat dx = p.x - gTapPoint[gTapCount - 1].x;
-        const CGFloat dy = p.y - gTapPoint[gTapCount - 1].y;
-        if (dt > 0.60 || dx * dx + dy * dy > 48.0f * 48.0f) gTapCount = 0;
-    }
-
-    const int slot = gTapCount < 3 ? gTapCount : 2;
-    gTapTime[slot] = now;
-    gTapPoint[slot] = p;
-    gTapCount++;
-    if (gTapCount >= 3) {
-        gTapCount = 0;
-        menu::openFromTripleTap();
+    if (active == 0 && ended) {
+        gThreeActive = false;
+        if (menu::isOpen()) return;
+        if (gLastThreeTap > 0.0 && now - gLastThreeTap <= 1.0) {
+            gLastThreeTap = 0.0;
+            menu::openFromTripleTap();
+        } else {
+            gLastThreeTap = now;
+        }
     }
 }
 
 void repl_sendEvent(id self, SEL cmd, UIEvent* event) {
     if (!gOrigSendEvent) return;
     if (event.type == UIEventTypeTouches) {
-        NSSet<UITouch*>* touches = event.allTouches;
-        bool down = false;
-        for (UITouch* t in touches) {
-            UITouchPhase p = t.phase;
-            if (p == UITouchPhaseBegan || p == UITouchPhaseMoved || p == UITouchPhaseStationary) {
-                down = true;
-            } else if (p == UITouchPhaseEnded) {
-                handleTouchEndForTripleTap(t);
-            }
-        }
-        gFiring.store(down);
+        handleThreeFingerEvent(event, CFAbsoluteTimeGetCurrent());
     }
     ((void (*)(id, SEL, UIEvent*))gOrigSendEvent)(self, cmd, event);
 }
@@ -315,6 +309,26 @@ NSArray* repl_windows(id self, SEL cmd) {
 NSArray* repl_sceneWindows(id self, SEL cmd) {
     if (!gOrigSceneWindows) return @[];
     return filterOurWindow(((NSArray* (*)(id, SEL))gOrigSceneWindows)(self, cmd));
+}
+
+id repl_appKeyWindow(id self, SEL cmd) {
+    if (!gOrigKeyWindow) return nil;
+    id w = ((id (*)(id, SEL))gOrigKeyWindow)(self, cmd);
+    if (w && w == esp::window() && gCfg.antiBan) {
+        UIWindow* gw = esp::gameWindow();
+        if (gw) return gw;
+    }
+    return w;
+}
+
+id repl_sceneKeyWindow(id self, SEL cmd) {
+    if (!gOrigSceneKeyWindow) return nil;
+    id w = ((id (*)(id, SEL))gOrigSceneKeyWindow)(self, cmd);
+    if (w && w == esp::window() && gCfg.antiBan) {
+        UIWindow* gw = esp::gameWindow();
+        if (gw) return gw;
+    }
+    return w;
 }
 
 // Generic filter for extra (mostly private) window-listing selectors. Slots
@@ -595,66 +609,15 @@ NSDictionary* repl_environment(id self, SEL cmd) {
     return out;
 }
 
-// ---- UIDevice fingerprint --------------------------------------------------
-
-NSUUID* repl_idfv(id self, SEL cmd) {
-    if (!gCfg.antiBan || !gOrigIDFV) {
-        return gOrigIDFV ? ((NSUUID* (*)(id, SEL))gOrigIDFV)(self, cmd) : nil;
-    }
-    static NSUUID* cached = nil;
-    if (!cached) {
-        NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
-        NSString* key = OBFNS("installId");
-        NSString* s = [d stringForKey:key];
-        if (s.length != 36) {
-            s = [NSUUID UUID].UUIDString;
-            [d setObject:s forKey:key];
-        }
-        cached = [[NSUUID alloc] initWithUUIDString:s];
-        if (!cached) cached = [NSUUID UUID];
-    }
-    return cached;
-}
-
-NSString* repl_devName(id self, SEL cmd) {
-    if (!gCfg.antiBan || !gOrigDevName) {
-        return gOrigDevName ? ((NSString* (*)(id, SEL))gOrigDevName)(self, cmd) : @"iPhone";
-    }
-    // The user-set name ("Danya's iPhone") is a fingerprint; report the model.
-    return [self model] ?: @"iPhone";
-}
-
 // ---- dyld image disguise ---------------------------------------------------
 
 uintptr_t gSelfHeader = 0;
-char gFakePath[96] = {0};
 
 void initDisguiseTarget() {
     if (gSelfHeader) return;
     Dl_info info;
     if (!dladdr((void*)&initDisguiseTarget, &info) || !info.dli_fbase) return;
     gSelfHeader = (uintptr_t)info.dli_fbase;
-
-    static const char* candidates[] = {
-        "/usr/lib/libTailspin.dylib",
-        "/usr/lib/libSharedUtils.dylib",
-        "/usr/lib/libAppleArchive.dylib",
-        "/usr/lib/libSpatial.dylib",
-        "/usr/lib/libCoreEntitlements.dylib",
-    };
-    for (const char* c : candidates) {
-        bool used = false;
-        const uint32_t n = _dyld_image_count();
-        for (uint32_t i = 0; i < n; i++) {
-            const char* nm = _dyld_get_image_name(i);
-            if (nm && strcmp(nm, c) == 0) { used = true; break; }
-        }
-        if (!used) {
-            strlcpy(gFakePath, c, sizeof(gFakePath));
-            return;
-        }
-    }
-    strlcpy(gFakePath, "/usr/lib/libTailspin.dylib", sizeof(gFakePath));
 }
 
 const struct dyld_all_image_infos* getAllImageInfos() {
@@ -674,19 +637,27 @@ const struct dyld_all_image_infos* getAllImageInfos() {
     return data;
 }
 
+// Takes our dylib completely out of the dyld image list: _dyld_image_count(),
+// _dyld_get_image_name() and _dyld_get_image_header() no longer see it at
+// all, so a scanner enumerating loaded images finds only the game's and
+// Apple's own binaries. dyld rebuilds the list when it dlopens something
+// later; antiban::tick() checks and removes us again.
 void applyImageDisguise() {
     if (!gCfg.antiBan) return;
     initDisguiseTarget();
-    if (!gSelfHeader || !gFakePath[0]) return;
-    const struct dyld_all_image_infos* ai = getAllImageInfos();
+    if (!gSelfHeader) return;
+    struct dyld_all_image_infos* ai =
+        const_cast<struct dyld_all_image_infos*>(getAllImageInfos());
     if (!ai || !ai->infoArray) return;
     const uint32_t n = ai->infoArrayCount;
+    if (n == 0) return;
+    struct dyld_image_info* arr = const_cast<struct dyld_image_info*>(ai->infoArray);
     for (uint32_t i = 0; i < n; i++) {
-        struct dyld_image_info* ent = (struct dyld_image_info*)&ai->infoArray[i];
-        if ((uintptr_t)ent->imageLoadAddress != gSelfHeader) continue;
-        if (ent->imageFilePath != gFakePath) {
-            ent->imageFilePath = gFakePath;
+        if ((uintptr_t)arr[i].imageLoadAddress != gSelfHeader) continue;
+        for (uint32_t j = i + 1; j < n; j++) {
+            arr[j - 1] = arr[j];
         }
+        ai->infoArrayCount = n - 1;
         break;
     }
 }
@@ -713,6 +684,11 @@ void install() {
         }
         swapExtraArraySelector([UIApplication class], "_windows");
         swapExtraArraySelector([UIApplication class], "windowsIncludingInternal");
+
+        gOrigKeyWindow = swapMethod([UIApplication class], @selector(keyWindow), (IMP)repl_appKeyWindow);
+        if (sceneCls) {
+            gOrigSceneKeyWindow = swapMethod(sceneCls, @selector(keyWindow), (IMP)repl_sceneKeyWindow);
+        }
 
         // --- NSFileManager ---
         Class fm = [NSFileManager class];
@@ -744,10 +720,6 @@ void install() {
 
         // --- NSProcessInfo ---
         gOrigEnvironment    = swapMethod([NSProcessInfo class], @selector(environment), (IMP)repl_environment);
-
-        // --- UIDevice ---
-        gOrigIDFV           = swapMethod([UIDevice class], @selector(identifierForVendor), (IMP)repl_idfv);
-        gOrigDevName        = swapMethod([UIDevice class], @selector(name), (IMP)repl_devName);
 
         // --- hide our image from dyld listings ---
         applyImageDisguise();

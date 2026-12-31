@@ -59,7 +59,7 @@ namespace aim {
 void tick(float dt) {
     const bool rage = gCfg.rage;
     const bool anyAim = gCfg.aimbot || gCfg.silentAim || rage;
-    if (!anyAim || !game::ready() || menu::isOpen()) {
+    if (!anyAim || !game::ready() || menu::isOpen() || !key::active()) {
         A.target = nullptr;
         return;
     }
@@ -75,7 +75,7 @@ void tick(float dt) {
     CGSize screen = root ? root.bounds.size : [UIScreen mainScreen].bounds.size;
     const float cx = (float)screen.width * 0.5f;
     const float cy = (float)screen.height * 0.5f;
-    const float fov = rage ? 1.0e9f : gCfg.aimFov;
+    const float fov = rage ? gCfg.rageFov : gCfg.aimFov;
 
     const bool head = rage ? true : gCfg.aimHead;
     const bool teamFilter = gCfg.teamCheck && game::teamKnown();

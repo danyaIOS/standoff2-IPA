@@ -25,21 +25,24 @@ struct Vec3 {
 struct Quat { float x = 0, y = 0, z = 0, w = 1; };
 
 struct CheatConfig {
-    // ---- RAGE ------------------------------------------------------------
-    bool  rage          = false;   // blatant mode: full-screen FOV, instant, no humanize
+    // ---- AIM -------------------------------------------------------------
+    bool  rage          = false;   // blatant mode: instant, big FOV, no humanize
     bool  aimbot        = false;   // smooth aim assist
     bool  silentAim     = false;   // instant snap (no smoothing) at the shot
     bool  aimHead       = true;    // head instead of chest
     bool  aimOnFire     = true;    // only while a finger is on the screen
     bool  humanize      = true;    // reaction delay, micro jitter, easing
     bool  teamCheck     = false;   // ignore teammates when the game exposes teams
-    float aimFov        = 140.0f;  // radius around the crosshair, points
+    float aimFov        = 140.0f;  // aim radius around the crosshair, points
+    float rageFov       = 420.0f;  // aim radius in Rage Mode, points
     float aimSmooth     = 7.0f;    // higher = faster pull
     float missChance    = 0.0f;    // 0..1 deliberate miss chance (humanize)
 
     // ---- ESP -------------------------------------------------------------
     bool  esp           = true;
-    bool  espBox        = true;
+    bool  espBox        = true;    // full 2D box
+    bool  espCorners    = false;   // corner brackets
+    bool  espSkeleton   = true;    // bones
     bool  espHealth     = true;
     bool  espDistance   = true;
     bool  espHeadDot    = true;
@@ -50,6 +53,27 @@ struct CheatConfig {
     // ---- MISC ------------------------------------------------------------
     bool  noRecoil      = false;
     bool  antiBan       = true;
+};
+
+enum BoneId : int {
+    kBoneHead = 0,
+    kBoneNeck,
+    kBoneChest,
+    kBoneSpine,
+    kBonePelvis,
+    kBoneLShoulder,
+    kBoneLElbow,
+    kBoneLHand,
+    kBoneRShoulder,
+    kBoneRElbow,
+    kBoneRHand,
+    kBoneLHip,
+    kBoneLKnee,
+    kBoneLFoot,
+    kBoneRHip,
+    kBoneRKnee,
+    kBoneRFoot,
+    kBoneCount
 };
 
 extern CheatConfig gCfg;
@@ -66,6 +90,10 @@ struct Entity {
     int    team       = 0;
     bool   alive      = true;
     bool   onScreen   = false;
+    Vec3   bones[kBoneCount];
+    Vec2   bonesScreen[kBoneCount];
+    bool   bonesOnScreen[kBoneCount] = {};
+    bool   bonesMask[kBoneCount] = {};
 };
 
 namespace game {
@@ -85,15 +113,29 @@ namespace game {
 
 namespace aim      { void tick(float dt); }
 namespace antiban  { void install(); void tick(); }
+namespace key {
+    void        init();                       // load/validate stored key (main thread)
+    void        tick();                       // re-check expiry (called from the frame ticker)
+    bool        active();                     // true while a valid, unexpired key is present
+    double      expiry();                     // unix seconds, 0 when none
+    std::string deviceId();                   // stable per-device id (keychain)
+    std::string makeKey(const std::string& device, int days);
+    bool        activate(const std::string& keyString);
+    void        clear();
+}
 namespace menu {
     void install();
     bool isOpen();
     void openFromTripleTap();
     void destroyIfClosed();
+    void showLock(const char* message);
+    void hideLock();
+    bool lockVisible();
 }
 namespace dump     { std::string collect(); }
 namespace esp {
     void   install();
     UIView* rootView();
     UIWindow* window();
+	UIWindow* gameWindow();
 }
