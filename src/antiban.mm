@@ -4,6 +4,7 @@
 #import <mach-o/dyld_images.h>
 #import <mach-o/loader.h>
 #import <mach/mach.h>
+#import <mach/task_info.h>
 #import <dlfcn.h>
 #include <string.h>
 #include <stdio.h>
@@ -605,6 +606,32 @@ void locateDyldInfo() {
     if (lastTry > 0 && now - lastTry < 2.0) return;
     lastTry = now;
     attempts++;
+
+    // Preferred method: the kernel knows where dyld keeps its image list.
+    {
+        struct task_dyld_info tdi;
+        memset(&tdi, 0, sizeof(tdi));
+        mach_msg_type_number_t count = TASK_DYLD_INFO_COUNT;
+        kern_return_t kr = task_info(mach_task_self(), TASK_DYLD_INFO,
+                                     (task_info_t)&tdi, &count);
+        if (kr == KERN_SUCCESS && tdi.all_image_info_addr) {
+            const uintptr_t addr = (uintptr_t)tdi.all_image_info_addr;
+            struct dyld_all_image_infos tmp;
+            if (readMem(addr, &tmp, sizeof(tmp)) && tmp.infoArray &&
+                tmp.infoArrayCount >= 2 && tmp.infoArrayCount <= 200000) {
+                struct dyld_image_info e0;
+                if (readMem((uintptr_t)tmp.infoArray, &e0, sizeof(e0)) &&
+                    looksLikeMachHeader((uintptr_t)e0.imageLoadAddress)) {
+                    gAllImages = (struct dyld_all_image_infos*)addr;
+                    gInfoArray = const_cast<struct dyld_image_info*>(tmp.infoArray);
+                    gInfoCount = &gAllImages->infoArrayCount;
+                    gLocateMethod = "task-info";
+                    return;
+                }
+            }
+        }
+    }
+
     tryDlsymLocate();
     if (gAllImages) return;
     locateByAllImagesScan();
@@ -855,18 +882,7 @@ void scrubHeaders() {    if (gScrubbed) return;
     for (uint32_t i = 0; i < n; i++) {
         const struct mach_header_64* h =
             (const struct mach_header_64*)_dyld_get_image_header(i);
-        if ((uintptr_t)h == gSelfHeader) {
-            // dyld keeps its own copy of the install path: overwrite it too,
-            // otherwise _dyld_get_image_name() still exposes "dclient.dylib".
-            const char* nm = _dyld_get_image_name(i);
-            if (nm && strstr(nm, "dclient")) {
-                const size_t need = strlen(kFakeSelfPath) + 1;
-                if (strlen(nm) >= need && makeWritable((void*)nm, need)) {
-                    memcpy((void*)nm, kFakeSelfPath, need);
-                }
-            }
-            continue;
-        }
+        if ((uintptr_t)h == gSelfHeader) continue;
         const char* nm = _dyld_get_image_name(i);
         if (!nm || !strstr(nm, "UnityFramework")) continue;
         if (h && h->magic == MH_MAGIC_64) {
@@ -876,6 +892,30 @@ void scrubHeaders() {    if (gScrubbed) return;
     gScrubbed = true;
 }
 
+bool gNameScrubbed = false;
+
+// Fallback when the dyld image list cannot be modified: dyld keeps its own
+// copy of the install path, so overwrite it or _dyld_get_image_name() still
+// exposes "dclient.dylib".
+void scrubDyldName() {
+    if (gNameScrubbed || !gSelfHeader) return;
+    const uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const struct mach_header_64* h =
+            (const struct mach_header_64*)_dyld_get_image_header(i);
+        if ((uintptr_t)h != gSelfHeader) continue;
+        const char* nm = _dyld_get_image_name(i);
+        if (nm && strstr(nm, "dclient")) {
+            const size_t need = strlen(kFakeSelfPath) + 1;
+            if (strlen(nm) >= need && makeWritable((void*)nm, need)) {
+                memcpy((void*)nm, kFakeSelfPath, need);
+            }
+        }
+        gNameScrubbed = true;
+        break;
+    }
+}
+
 } // namespace
 
 namespace antiban {
@@ -883,14 +923,16 @@ namespace antiban {
 void install() {
     scrubHeaders();
     hideOwnImage();
+    if (!imageHiddenNow()) scrubDyldName();
     // Warden validates its own GOT for hooks, so the GOT replacement is kept
     // disabled: it made the game crash right after login while Warden ran its
-    // fingerprint check. Path + image-name masking stays active instead.
+    // fingerprint check. dyld list hiding + path masking are used instead.
 }
 
 void tick() {
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
+    if (!imageHiddenNow()) scrubDyldName();
 }
 
 const char* status() {
