@@ -2,7 +2,10 @@
 # Injects dclient.dylib into a decrypted Standoff 2 IPA, re-signs it ad-hoc
 # and repacks the result. macOS only. insert_dylib must be on PATH.
 #
-# Usage: inject_ipa.sh input.ipa output.ipa [path/to/dclient.dylib]
+# Stealth naming follows the ZENIN approach (libAppTelemetry.dylib with a
+# system-looking install name) while loading through UnityFramework, the loader
+# point that was proven stable on iOS 15 .. 27.4.
+
 set -euo pipefail
 
 IPA="${1:?usage: inject_ipa.sh input.ipa output.ipa [dylib]}"
@@ -12,7 +15,6 @@ DYLIB="${3:-dist/dclient.dylib}"
 [ -f "$IPA" ] || { echo "ERROR: IPA not found: $IPA" >&2; exit 1; }
 [ -f "$DYLIB" ] || { echo "ERROR: dylib not found: $DYLIB" >&2; exit 1; }
 
-DYLIB_NAME="$(basename "$DYLIB")"
 OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"
 OUT_ABS="$OUT_DIR/$(basename "$OUT")"
 WORK="$(mktemp -d)"
@@ -47,39 +49,62 @@ if [ ! -f "$MAIN_BIN" ]; then
 fi
 [ -n "$MAIN_BIN" ] && [ -f "$MAIN_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
 
-# Remove old runtime-visible dclient traces from previous builds and point the
-# old UnityFramework load command at an already loaded system image.
-rm -f "$FRAMEWORKS/dclient.dylib"
-if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
-    OLD_PATH="$(otool -L "$UF_BIN" | grep "dclient.dylib" | head -1 | awk '{print $1}')"
-    echo "    neutralizing old UnityFramework link: $OLD_PATH"
-    install_name_tool -change "$OLD_PATH" "/usr/lib/libobjc.A.dylib" "$UF_BIN" 2>/dev/null || true
-fi
-if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
-    echo "WARNING: keeping legacy dclient.dylib path as fallback"
-    cp "$DYLIB" "$FRAMEWORKS/dclient.dylib"
-    chmod 755 "$FRAMEWORKS/dclient.dylib"
-    install_name_tool -id "/usr/lib/libAppTelemetry.dylib" "$FRAMEWORKS/dclient.dylib" 2>/dev/null || true
-    codesign --force --sign - "$FRAMEWORKS/dclient.dylib" >/dev/null 2>&1 || true
-fi
+NEW_LC="@executable_path/Frameworks/libAppTelemetry.dylib"
 
-echo "    load command -> $(basename "$MAIN_BIN")"
-if otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib"; then
-    echo "    already linked to libAppTelemetry.dylib"
-else
-    command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
-    cp "$MAIN_BIN" "$WORK/main.backup"
-    if ! insert_dylib "@executable_path/Frameworks/libAppTelemetry.dylib" "$MAIN_BIN" --inplace --all-yes; then
-        echo "WARNING: insert_dylib into main failed, trying UnityFramework"
-        cp "$WORK/main.backup" "$MAIN_BIN"
-        if [ -f "$UF_BIN" ] && ! otool -L "$UF_BIN" | grep -q "libAppTelemetry.dylib"; then
-            insert_dylib "@executable_path/Frameworks/libAppTelemetry.dylib" "$UF_BIN" --inplace --all-yes
+# 1. Prefer UnityFramework, the loader point used by every build that launched.
+if [ -f "$UF_BIN" ]; then
+    if otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
+        OLD_PATH="$(otool -L "$UF_BIN" | grep "dclient.dylib" | head -1 | awk '{print $1}')"
+        echo "    retargeting UnityFramework link: $OLD_PATH -> $NEW_LC"
+        install_name_tool -change "$OLD_PATH" "$NEW_LC" "$UF_BIN" 2>/dev/null || true
+        if otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
+            echo "WARNING: could not retarget old link, keeping legacy dclient.dylib file"
+            cp "$DYLIB" "$FRAMEWORKS/dclient.dylib"
+            chmod 755 "$FRAMEWORKS/dclient.dylib"
+            install_name_tool -id "/usr/lib/libAppTelemetry.dylib" "$FRAMEWORKS/dclient.dylib" 2>/dev/null || true
+            codesign --force --sign - "$FRAMEWORKS/dclient.dylib" >/dev/null 2>&1 || true
         fi
     fi
+    if ! otool -L "$UF_BIN" | grep -q "dclient.dylib" && \
+       ! otool -L "$UF_BIN" | grep -q "libAppTelemetry.dylib"; then
+        command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
+        echo "    inserting load command into UnityFramework"
+        insert_dylib "$NEW_LC" "$UF_BIN" --inplace --all-yes
+    fi
 fi
+
+UF_OK=0
+MAIN_OK=0
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -qE "libAppTelemetry.dylib|dclient.dylib"; then UF_OK=1; fi
+if [ -f "$MAIN_BIN" ] && otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib"; then MAIN_OK=1; fi
+
+# If UnityFramework loads it, neutralize any leftover main-executable link from
+# earlier builds so there is exactly one injection point.
+if [ "$UF_OK" -eq 1 ]; then
+    if [ "$MAIN_OK" -eq 1 ]; then
+        MAIN_PATH="$(otool -L "$MAIN_BIN" | grep "libAppTelemetry.dylib" | head -1 | awk '{print $1}')"
+        echo "    neutralizing leftover main link: $MAIN_PATH"
+        install_name_tool -change "$MAIN_PATH" "/usr/lib/libobjc.A.dylib" "$MAIN_BIN" 2>/dev/null || true
+    fi
+elif [ "$MAIN_OK" -ne 1 ]; then
+    command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
+    echo "    fallback: inserting load command into main executable"
+    insert_dylib "$NEW_LC" "$MAIN_BIN" --inplace --all-yes
+    MAIN_OK=1
+fi
+
+# Remove old dclient.dylib unless an existing load command still needs it.
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
+    :
+elif otool -L "$MAIN_BIN" | grep -q "dclient.dylib"; then
+    :
+else
+    rm -f "$FRAMEWORKS/dclient.dylib"
+fi
+
 LINKED=0
-otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib" && LINKED=1
-if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "libAppTelemetry.dylib"; then LINKED=1; fi
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -qE "libAppTelemetry.dylib|dclient.dylib"; then LINKED=1; fi
+if otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib"; then LINKED=1; fi
 if [ "$LINKED" -ne 1 ]; then
     echo "ERROR: injected load command not found" >&2
     exit 1
