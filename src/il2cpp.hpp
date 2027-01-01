@@ -48,6 +48,7 @@ struct Api {
     char*        (*type_get_name)(void* type);
     void*        (*class_get_type)(void* klass);
     void*        (*type_get_object)(void* type);
+    void*        (*method_get_return_type)(void* method);
     void         (*free_mem)(void* ptr);
 };
 
@@ -205,6 +206,7 @@ inline void bindAll(bool full) {
     api.type_get_name              = (decltype(api.type_get_name))R("il2cpp_type_get_name");
     api.class_get_type             = (decltype(api.class_get_type))R("il2cpp_class_get_type");
     api.type_get_object            = (decltype(api.type_get_object))R("il2cpp_type_get_object");
+    api.method_get_return_type     = (decltype(api.method_get_return_type))R("il2cpp_method_get_return_type");
     api.free_mem                   = (decltype(api.free_mem))R("il2cpp_free");
 }
 

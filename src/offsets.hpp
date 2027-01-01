@@ -44,13 +44,51 @@ inline const char* kWeaponControllerClass   = "WeaponController";
 inline const char* kCameraZoomerClass       = "CameraScopeZoomer";
 
 // Per-player fields (first match wins; each list is nullptr-terminated).
-inline const char* kHealthFields[]    = { "_hp", "_health", "health", "Health", "_currentHp", "hp", nullptr };
-inline const char* kMaxHealthFields[] = { "_maxHp", "_maxHealth", "maxHealth", "MaxHealth", nullptr };
-inline const char* kTeamFields[]      = { "_team", "team", "Team", "playerTeam", "_teamId", "TeamId", nullptr };
-inline const char* kAliveFields[]     = { "_alive", "isAlive", "IsAlive", "_isAlive", "alive", nullptr };
-inline const char* kDeadFields[]      = { "_dead", "isDead", "IsDead", "_isDead", "dead", nullptr };
-inline const char* kLocalFields[]     = { "_isLocal", "isLocal", "_isLocalPlayer", "isLocalPlayer",
-                                          "_localPlayer", "isLocal", nullptr };
+inline const char* kHealthFields[]    = {
+    "_health", "health", "_hp", "hp", "Health", "HP", "_currentHp", "currentHealth", nullptr
+};
+inline const char* kMaxHealthFields[] = {
+    "_maxHealth", "maxHealth", "_maxHp", "maxHp", "MaxHealth", "MaxHp", nullptr
+};
+inline const char* kTeamFields[]      = {
+    "playerTeam", "teamId", "teamID", "_teamId", "_team", "team", "Team", nullptr
+};
+inline const char* kAliveFields[]     = {
+    "_alive", "isAlive", "IsAlive", "_isAlive", "alive", nullptr
+};
+inline const char* kDeadFields[]      = {
+    "isDead", "_isDead", "IsDead", "dead", "_dead", nullptr
+};
+inline const char* kLocalFields[]     = {
+    "_isLocal", "isLocal", "_isLocalPlayer", "isLocalPlayer",
+    "_localPlayer", "isLocal", "isMyPlayer", nullptr
+};
+inline const char* kActorFields[]     = {
+    "actorId", "_actorId", "actorID", "_actorID", nullptr
+};
+
+// Getter methods (lansense / runtime metadata names), called through
+// il2cpp_runtime_invoke and accepted only when their return value is a
+// primitive (int / float / bool).
+inline const char* kHealthGetters[]    = {
+    "get_Health", "get_health", "get_Hp", "get_HP", "get_hp", "get_CurrentHealth", nullptr
+};
+inline const char* kMaxHealthGetters[] = {
+    "get_MaxHealth", "get_MaxHp", "get_MaxHP", "get_maxHealth", "get_maxHp", nullptr
+};
+inline const char* kTeamGetters[]      = {
+    "get_Team", "get_team", "get_TeamId", "get_teamId", "get_TeamID", nullptr
+};
+inline const char* kDeadGetters[]      = {
+    "get_IsDead", "get_isDead", "get_Dead", "get_dead", nullptr
+};
+inline const char* kAliveGetters[]     = {
+    "get_IsAlive", "get_isAlive", "get_Alive", "get_alive", nullptr
+};
+inline const char* kLocalGetters[]     = {
+    "get_IsLocalPlayer", "get_isLocalPlayer", "get_IsLocal", "get_isLocal",
+    "get_IsMyPlayer", "get_isMyPlayer", nullptr
+};
 
 // BipedMap head world position (Vector3 field or Transform fallback).
 inline const char* kHeadFields[] = {
@@ -70,10 +108,12 @@ inline const char* kUnityObject     = "Object";
 inline const char* kUnityComponent  = "Component";
 inline const char* kUnityTransform  = "Transform";
 inline const char* kUnityGameObject = "GameObject";
+inline const char* kUnityResources  = "Resources";
 
-// Fallback body heights (metres) when no BipedMap head position is available.
-inline constexpr float kHeadHeight  = 1.68f;
-inline constexpr float kChestHeight = 1.15f;
+// Body proportions (metres) used when a bone is missing.
+inline constexpr float kHeadHeight  = 1.68f; // head aim point above the feet
+inline constexpr float kBodyHeight  = 1.78f; // total height (head bone to feet)
+inline constexpr float kChestHeight = 1.15f; // chest above the feet
 
 inline constexpr int   kMaxEntities       = 64;
 inline constexpr float kMaxCollectDist    = 420.0f; // metres, hard cap for entity collection

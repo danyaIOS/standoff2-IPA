@@ -661,85 +661,129 @@ bool imageHiddenNow() {
 // game, even if the system list itself cannot be edited.
 
 bool gWardenPatched = false;
-bool gWardenTried = false;
+bool gWardenScanDone = false;
+bool gWardenFilter = false;
+int gSelfIndex = -1;
 
 uint32_t (*gRealImageCount)(void) = nullptr;
 const char* (*gRealImageName)(uint32_t) = nullptr;
 const struct mach_header* (*gRealImageHeader)(uint32_t) = nullptr;
 
+bool selfInRealList(void) {
+    if (gSelfIndex < 0 || !gRealImageHeader || !gSelfHeader) return false;
+    return (uintptr_t)gRealImageHeader((uint32_t)gSelfIndex) == gSelfHeader;
+}
+
+bool filterActive(void) {
+    return gWardenFilter && selfInRealList();
+}
+
 uint32_t wardenImageCount(void) {
     if (!gRealImageCount) return 0;
     const uint32_t n = gRealImageCount();
-    if (!gSelfHeader) return n;
-    for (uint32_t i = 0; i < n; i++) {
-        if (gRealImageHeader && (uintptr_t)gRealImageHeader(i) == gSelfHeader) {
-            return n > 0 ? n - 1 : 0;
-        }
-    }
+    if (n > 0 && filterActive()) return n - 1;
     return n;
 }
 
 const struct mach_header* wardenImageHeader(uint32_t idx) {
     if (!gRealImageHeader) return nullptr;
-    if (!gSelfHeader || !gRealImageCount) return gRealImageHeader(idx);
-    const uint32_t n = gRealImageCount();
-    uint32_t out = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        const struct mach_header* h = gRealImageHeader(i);
-        if ((uintptr_t)h == gSelfHeader) continue;
-        if (out == idx) return h;
-        out++;
-    }
-    return nullptr;
+    if (!filterActive()) return gRealImageHeader(idx);
+    const uint32_t real = (idx >= (uint32_t)gSelfIndex) ? idx + 1 : idx;
+    return gRealImageHeader(real);
 }
 
 const char* wardenImageName(uint32_t idx) {
     if (!gRealImageName) return nullptr;
-    if (!gSelfHeader || !gRealImageCount) return gRealImageName(idx);
-    const uint32_t n = gRealImageCount();
-    uint32_t out = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        const struct mach_header* h = gRealImageHeader ? gRealImageHeader(i) : nullptr;
-        if ((uintptr_t)h == gSelfHeader) continue;
-        if (out == idx) return gRealImageName(i);
-        out++;
-    }
-    return nullptr;
+    if (!filterActive()) return gRealImageName(idx);
+    const uint32_t real = (idx >= (uint32_t)gSelfIndex) ? idx + 1 : idx;
+    return gRealImageName(real);
 }
 
-uintptr_t makeReplacementPtr(uintptr_t original, uintptr_t realFn, void* replacement) {
-    if (original == realFn) return (uintptr_t)replacement;
+uintptr_t stripAuth(uintptr_t p) {
 #if __has_feature(ptrauth_calls)
-    return (uintptr_t)ptrauth_sign_unauthenticated(replacement, ptrauth_key_asia, 0);
+    return (uintptr_t)ptrauth_strip((void*)p, ptrauth_key_asia);
 #else
-    return (uintptr_t)replacement;
+    return p;
 #endif
 }
 
+bool authEquals(uintptr_t original, uintptr_t expectedRaw, uintptr_t disc) {
+#if __has_feature(ptrauth_calls)
+    void* a = ptrauth_auth_data((void*)original, ptrauth_key_asia, disc);
+    if (((uintptr_t)a >> 48) != 0) return false;
+    return (uintptr_t)a == expectedRaw;
+#else
+    (void)original; (void)disc;
+    return original == expectedRaw;
+#endif
+}
+
+// Build the value to store in a UnityFramework GOT slot. The slot may be a
+// plain pointer (arm64 / non-authenticated GOT) or an arm64e authenticated
+// pointer whose discriminator is the address of the slot (or 0). We verify
+// which scheme the original pointer uses by authenticating it with the real
+// dyld function address; if none matches, the slot is left untouched.
+uintptr_t makeReplacementPtr(uintptr_t original, uintptr_t expectedRaw,
+                             uintptr_t slotAddr, void* replacement) {
+    const uintptr_t rawRepl = stripAuth((uintptr_t)replacement);
+    if (original == expectedRaw || original == rawRepl) return rawRepl;
+#if __has_feature(ptrauth_calls)
+    if ((original >> 48) == 0) return rawRepl;
+    const uintptr_t discs[4] = {
+        0,
+        slotAddr,
+        slotAddr & ~(uintptr_t)0x7,
+        slotAddr & ~(uintptr_t)0xFFF,
+    };
+    for (int i = 0; i < 4; i++) {
+        if (!authEquals(original, expectedRaw, discs[i])) continue;
+        void* signedPtr =
+            ptrauth_sign_unauthenticated((void*)rawRepl, ptrauth_key_asia, discs[i]);
+        return (uintptr_t)signedPtr;
+    }
+    return 0; // unknown format: do not risk a crash
+#else
+    (void)expectedRaw; (void)slotAddr;
+    return rawRepl;
+#endif
+}
+
+bool isGotSection(const char* sectname) {
+    static const char* kNames[] = {
+        "__got", "__auth_got", "__la_symbol_ptr", "__nl_symbol_ptr", "__auth_ptr",
+    };
+    for (const char* n : kNames) {
+        if (strncmp(sectname, n, 16) == 0) return true;
+    }
+    return false;
+}
+
 void patchWardenImports() {
-    if (gWardenPatched || gWardenTried) return;
-    gWardenTried = true;
+    if (gWardenPatched || gWardenScanDone) return;
     if (!gSelfHeader) return;
-    const uintptr_t realCount = (uintptr_t)&_dyld_image_count;
-    const uintptr_t realName = (uintptr_t)&_dyld_get_image_name;
-    const uintptr_t realHeader = (uintptr_t)&_dyld_get_image_header;
-    if (!gRealImageCount) gRealImageCount = (uint32_t (*)(void))realCount;
-    if (!gRealImageName) gRealImageName = (const char* (*)(uint32_t))realName;
-    if (!gRealImageHeader) gRealImageHeader = (const struct mach_header* (*)(uint32_t))realHeader;
+    if (!gRealImageCount) gRealImageCount = _dyld_image_count;
+    if (!gRealImageName) gRealImageName = _dyld_get_image_name;
+    if (!gRealImageHeader) gRealImageHeader = _dyld_get_image_header;
 
     const uint32_t n = _dyld_image_count();
     const struct mach_header_64* uf = nullptr;
     intptr_t ufSlide = 0;
     for (uint32_t i = 0; i < n; i++) {
+        const struct mach_header* h = _dyld_get_image_header(i);
+        if ((uintptr_t)h == gSelfHeader) gSelfIndex = (int)i;
+        if (uf) continue;
         const char* nm = _dyld_get_image_name(i);
         if (!nm || !strstr(nm, "UnityFramework")) continue;
-        uf = (const struct mach_header_64*)_dyld_get_image_header(i);
+        uf = (const struct mach_header_64*)h;
         ufSlide = _dyld_get_image_vmaddr_slide(i);
-        break;
     }
-    if (!uf || uf->magic != MH_MAGIC_64) return;
+    if (!uf || uf->magic != MH_MAGIC_64) return; // image not loaded yet: retry later
+    gWardenScanDone = true;
 
     const uintptr_t mask = 0x0000FFFFFFFFFFFFULL;
+    const uintptr_t realCount = stripAuth((uintptr_t)&_dyld_image_count);
+    const uintptr_t realName = stripAuth((uintptr_t)&_dyld_get_image_name);
+    const uintptr_t realHeader = stripAuth((uintptr_t)&_dyld_get_image_header);
     bool gotCount = false, gotName = false, gotHeader = false;
 
     uintptr_t cur = (uintptr_t)uf + sizeof(struct mach_header_64);
@@ -748,35 +792,44 @@ void patchWardenImports() {
         if (!readMem(cur, &lc, sizeof(lc)) || lc.cmdsize < 8 || lc.cmdsize > 65536) break;
         if (lc.cmd == LC_SEGMENT_64) {
             struct segment_command_64 seg;
-            if (readMem(cur, &seg, sizeof(seg))) {
-                const bool isData = strstr(seg.segname, "DATA") != nullptr ||
-                                    strstr(seg.segname, "AUTH") != nullptr;
-                if (isData) {
-                    const uintptr_t base = (uintptr_t)(seg.vmaddr + ufSlide);
-                    const size_t size = (size_t)seg.vmsize;
-                    if (size > 16 && size < 128 * 1024 * 1024) {
-                        for (size_t off = 0; off + 8 <= size; off += 8) {
-                            uintptr_t val = 0;
-                            memcpy(&val, (const void*)(base + off), 8);
-                            const uintptr_t low = val & mask;
-                            void* repl = nullptr;
-                            uintptr_t real = 0;
-                            if (!gotCount && low == (realCount & mask)) {
-                                real = realCount; repl = (void*)&wardenImageCount; gotCount = true;
-                            } else if (!gotName && low == (realName & mask)) {
-                                real = realName; repl = (void*)&wardenImageName; gotName = true;
-                            } else if (!gotHeader && low == (realHeader & mask)) {
-                                real = realHeader; repl = (void*)&wardenImageHeader; gotHeader = true;
-                            }
-                            if (repl) {
-                                uintptr_t newVal = makeReplacementPtr(val, real, repl);
-                                makeWritable((void*)(base + off), 8);
-                                memcpy((void*)(base + off), &newVal, 8);
-                                if (gotCount && gotName && gotHeader) {
-                                    gWardenPatched = true;
-                                    return;
-                                }
-                            }
+            if (readMem(cur, &seg, sizeof(seg)) && seg.nsects > 0 && seg.nsects < 4096) {
+                for (uint32_t s = 0; s < seg.nsects; s++) {
+                    struct section_64 sect;
+                    const uintptr_t sAddr = cur + sizeof(struct segment_command_64) +
+                                            (uintptr_t)s * sizeof(struct section_64);
+                    if (!readMem(sAddr, &sect, sizeof(sect))) break;
+                    if (!isGotSection(sect.sectname)) continue;
+                    const uintptr_t base = (uintptr_t)(sect.addr + ufSlide);
+                    const size_t size = (size_t)sect.size;
+                    if (size < 8 || size > 8 * 1024 * 1024) continue;
+                    for (size_t off = 0; off + 8 <= size; off += 8) {
+                        uintptr_t val = 0;
+                        if (!readMem(base + off, &val, 8)) break;
+                        const uintptr_t low = val & mask;
+                        void* repl = nullptr;
+                        uintptr_t expected = 0;
+                        int which = -1;
+                        if (!gotCount && low == (realCount & mask)) {
+                            which = 0; expected = realCount; repl = (void*)&wardenImageCount;
+                        } else if (!gotName && low == (realName & mask)) {
+                            which = 1; expected = realName; repl = (void*)&wardenImageName;
+                        } else if (!gotHeader && low == (realHeader & mask)) {
+                            which = 2; expected = realHeader; repl = (void*)&wardenImageHeader;
+                        }
+                        if (!repl) continue;
+                        const uintptr_t slotAddr = base + off;
+                        const uintptr_t newVal =
+                            makeReplacementPtr(val, expected, slotAddr, repl);
+                        if (!newVal) continue; // leave unknown slot untouched
+                        makeWritable((void*)slotAddr, 8);
+                        memcpy((void*)slotAddr, &newVal, 8);
+                        if (which == 0) gotCount = true;
+                        else if (which == 1) gotName = true;
+                        else gotHeader = true;
+                        if (gotCount && gotName && gotHeader) {
+                            gWardenFilter = true;
+                            gWardenPatched = true;
+                            return;
                         }
                     }
                 }
@@ -784,7 +837,8 @@ void patchWardenImports() {
         }
         cur += lc.cmdsize;
     }
-    gWardenPatched = gotCount || gotName || gotHeader;
+    gWardenPatched = gotCount && gotName && gotHeader;
+    gWardenFilter = gWardenPatched;
 }
 
 void scrubHeaders() {    if (gScrubbed) return;
@@ -819,12 +873,11 @@ void install() {
 void tick() {
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
-    if (!gWardenPatched) {
+    if (!gWardenPatched && !gWardenScanDone) {
         static CFAbsoluteTime lastTry = 0;
         const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         if (lastTry <= 0 || now - lastTry > 1.5) {
             lastTry = now;
-            gWardenTried = false;
             patchWardenImports();
         }
     }
