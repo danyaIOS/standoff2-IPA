@@ -31,41 +31,63 @@ if [ -n "$BUNDLE_ID" ] && [ "${BUNDLE_ID#com.axlebolt}" = "$BUNDLE_ID" ]; then
     echo "WARNING: bundle id is not com.axlebolt.* — is this really the Standoff 2 IPA?" >&2
 fi
 
-echo "==> Injecting $DYLIB_NAME"
+echo "==> Injecting stealth library (ZENIN-style naming)"
 FRAMEWORKS="$APP/Frameworks"
 mkdir -p "$FRAMEWORKS"
-cp "$DYLIB" "$FRAMEWORKS/$DYLIB_NAME"
-chmod 755 "$FRAMEWORKS/$DYLIB_NAME"
-install_name_tool -id "@executable_path/Frameworks/$DYLIB_NAME" "$FRAMEWORKS/$DYLIB_NAME" 2>/dev/null || true
-codesign --force --sign - "$FRAMEWORKS/$DYLIB_NAME"
+DYLIB_OUT="$FRAMEWORKS/libAppTelemetry.dylib"
+cp "$DYLIB" "$DYLIB_OUT"
+chmod 755 "$DYLIB_OUT"
+install_name_tool -id "/usr/lib/libAppTelemetry.dylib" "$DYLIB_OUT" 2>/dev/null || true
+codesign --force --sign - "$DYLIB_OUT"
 
 UF_BIN="$FRAMEWORKS/UnityFramework.framework/UnityFramework"
 MAIN_BIN="$APP/${EXEC_NAME:-Standoff2}"
-if [ -f "$UF_BIN" ]; then
-    TARGET_BIN="$UF_BIN"
-elif [ -f "$MAIN_BIN" ]; then
-    TARGET_BIN="$MAIN_BIN"
-else
-    TARGET_BIN="$(find "$APP" -maxdepth 1 -type f -perm -111 | head -1)"
+if [ ! -f "$MAIN_BIN" ]; then
+    MAIN_BIN="$(find "$APP" -maxdepth 1 -type f -perm -111 | head -1)"
 fi
-[ -n "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
-if [ -f "$UF_BIN" ]; then
-    # Blend the injected file's timestamp with the framework's so a bundle
-    # listing does not stick out as "modified today".
-    touch -r "$UF_BIN" "$FRAMEWORKS/$DYLIB_NAME" 2>/dev/null || true
+[ -n "$MAIN_BIN" ] && [ -f "$MAIN_BIN" ] || { echo "ERROR: main binary not found" >&2; exit 1; }
+
+# Remove old runtime-visible dclient traces from previous builds and point the
+# old UnityFramework load command at an already loaded system image.
+rm -f "$FRAMEWORKS/dclient.dylib"
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
+    OLD_PATH="$(otool -L "$UF_BIN" | grep "dclient.dylib" | head -1 | awk '{print $1}')"
+    echo "    neutralizing old UnityFramework link: $OLD_PATH"
+    install_name_tool -change "$OLD_PATH" "/usr/lib/libobjc.A.dylib" "$UF_BIN" 2>/dev/null || true
 fi
-echo "    load command -> $(basename "$TARGET_BIN")"
-if otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
-    echo "    already linked to $DYLIB_NAME, just swapping the dylib"
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "dclient.dylib"; then
+    echo "WARNING: keeping legacy dclient.dylib path as fallback"
+    cp "$DYLIB" "$FRAMEWORKS/dclient.dylib"
+    chmod 755 "$FRAMEWORKS/dclient.dylib"
+    install_name_tool -id "/usr/lib/libAppTelemetry.dylib" "$FRAMEWORKS/dclient.dylib" 2>/dev/null || true
+    codesign --force --sign - "$FRAMEWORKS/dclient.dylib" >/dev/null 2>&1 || true
+fi
+
+echo "    load command -> $(basename "$MAIN_BIN")"
+if otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib"; then
+    echo "    already linked to libAppTelemetry.dylib"
 else
     command -v insert_dylib >/dev/null 2>&1 || { echo "ERROR: insert_dylib not on PATH" >&2; exit 1; }
-    insert_dylib "@executable_path/Frameworks/$DYLIB_NAME" "$TARGET_BIN" --inplace --all-yes
+    cp "$MAIN_BIN" "$WORK/main.backup"
+    if ! insert_dylib "@executable_path/Frameworks/libAppTelemetry.dylib" "$MAIN_BIN" --inplace --all-yes; then
+        echo "WARNING: insert_dylib into main failed, trying UnityFramework"
+        cp "$WORK/main.backup" "$MAIN_BIN"
+        if [ -f "$UF_BIN" ] && ! otool -L "$UF_BIN" | grep -q "libAppTelemetry.dylib"; then
+            insert_dylib "@executable_path/Frameworks/libAppTelemetry.dylib" "$UF_BIN" --inplace --all-yes
+        fi
+    fi
 fi
-if ! otool -L "$TARGET_BIN" | grep -q "$DYLIB_NAME"; then
-    echo "ERROR: insert_dylib did not add the load command" >&2
+LINKED=0
+otool -L "$MAIN_BIN" | grep -q "libAppTelemetry.dylib" && LINKED=1
+if [ -f "$UF_BIN" ] && otool -L "$UF_BIN" | grep -q "libAppTelemetry.dylib"; then LINKED=1; fi
+if [ "$LINKED" -ne 1 ]; then
+    echo "ERROR: injected load command not found" >&2
     exit 1
 fi
-echo "    verified load command: $(otool -L "$TARGET_BIN" | grep "$DYLIB_NAME" | head -1 | awk '{print $1}')"
+echo "    verified load command for libAppTelemetry.dylib"
+if [ -f "$UF_BIN" ]; then
+    touch -r "$UF_BIN" "$DYLIB_OUT" 2>/dev/null || true
+fi
 
 # Sideload tools re-sign the app themselves; the copy we ship stays valid for
 # TrollStore / ad-hoc installs.

@@ -194,7 +194,24 @@ static UIFont* dcWatermarkFont(CGFloat size) {
             CGRectMake(size.width * 0.5f - r, size.height * 0.5f - r, r * 2.0f, r * 2.0f));
     }
 
-    if (!gCfg.esp) return;
+    // World tint / night mode / brightness (drawn under the ESP layer).
+    if (gCfg.nightMode || fabsf(gCfg.worldBrightness - 1.0f) > 0.01f) {
+        float b = gCfg.worldBrightness;
+        if (gCfg.nightMode) b *= 0.45f;
+        if (b < 1.0f) {
+            CGFloat a = MAX(0.0f, MIN(0.92f, (1.0f - b) * 0.9f));
+            CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.01f alpha:a].CGColor);
+        } else {
+            CGFloat a = MAX(0.0f, MIN(0.5f, (b - 1.0f) * 0.6f));
+            CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1.0f alpha:a].CGColor);
+        }
+        CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
+    }
+
+    const bool anyEspVisual = gCfg.esp || gCfg.espBox || gCfg.espCorners ||
+        gCfg.espSkeleton || gCfg.espHealth || gCfg.espArmor || gCfg.espName ||
+        gCfg.espWeapon || gCfg.espDistance || gCfg.espHeadDot || gCfg.espSnapline;
+    if (!anyEspVisual) return;
 
     const float maxDist = 250.0f;
 
@@ -273,6 +290,39 @@ static UIFont* dcWatermarkFont(CGFloat size) {
             UIColor* hc = [UIColor colorWithWhite:0.35f + 0.6f * frac alpha:0.95f];
             CGContextSetFillColorWithColor(ctx, hc.CGColor);
             CGContextFillRect(ctx, CGRectMake(x - 7.0f, y + (h - bh), bw, bh));
+        }
+
+        if (gCfg.espArmor && e.armor > 0.0f) {
+            float frac = e.armor > 100.0f ? 1.0f : e.armor / 100.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            const CGFloat bw = 3.0f;
+            const CGRect bg = CGRectMake(x - 12.0f, y, bw, h);
+            CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.0f alpha:0.55f].CGColor);
+            CGContextFillRect(ctx, bg);
+            const CGFloat bh = h * frac;
+            UIColor* ac = [UIColor colorWithRed:0.36f green:0.55f blue:1.0f alpha:0.95f];
+            CGContextSetFillColorWithColor(ctx, ac.CGColor);
+            CGContextFillRect(ctx, CGRectMake(x - 12.0f, y + (h - bh), bw, bh));
+        }
+
+        if (gCfg.espName && e.name[0]) {
+            NSString* nm = [NSString stringWithUTF8String:e.name];
+            const CGFloat nfs = MIN(10.0f, MAX(6.5f, w * 0.22f));
+            NSDictionary* nattrs = @{
+                NSFontAttributeName: [UIFont systemFontOfSize:nfs weight:UIFontWeightBold],
+                NSForegroundColorAttributeName: col,
+            };
+            CGSize ns = [nm sizeWithAttributes:nattrs];
+            CGFloat nx = x + (w - ns.width) * 0.5f;
+            if (nx < 2.0f) nx = 2.0f;
+            [nm drawAtPoint:CGPointMake(nx, y - ns.height - 1.0f) withAttributes:nattrs];
+        }
+
+        if (gCfg.targetMarker && aim::targetEntity() == e.obj) {
+            const CGFloat r = MAX(5.0f, w * 0.16f);
+            CGContextSetLineWidth(ctx, 1.6f);
+            CGContextSetStrokeColorWithColor(ctx, [UIColor colorWithRed:0.36f green:0.55f blue:1.0f alpha:0.95f].CGColor);
+            CGContextStrokeEllipseInRect(ctx, CGRectMake(e.headScreen.x - r, e.headScreen.y - r, r * 2.0f, r * 2.0f));
         }
 
         // Texts are drawn clipped to the entity's own box, so they always stay

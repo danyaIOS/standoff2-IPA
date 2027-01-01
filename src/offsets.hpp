@@ -50,6 +50,13 @@ inline const char* kHealthFields[]    = {
 inline const char* kMaxHealthFields[] = {
     "_maxHealth", "maxHealth", "_maxHp", "maxHp", "MaxHealth", "MaxHp", nullptr
 };
+inline const char* kArmorFields[] = {
+    "_armor", "armor", "_armour", "armour", "Armor", "Armour", "_armorValue", "armorValue", nullptr
+};
+inline const char* kNameFields[] = {
+    "_nickname", "nickname", "nickName", "_nickName", "_playerName", "playerName",
+    "_displayName", "displayName", "name", "_name", nullptr
+};
 inline const char* kTeamFields[]      = {
     "playerTeam", "teamId", "teamID", "_teamId", "_team", "team", "Team", nullptr
 };
@@ -75,6 +82,13 @@ inline const char* kHealthGetters[]    = {
 };
 inline const char* kMaxHealthGetters[] = {
     "get_MaxHealth", "get_MaxHp", "get_MaxHP", "get_maxHealth", "get_maxHp", nullptr
+};
+inline const char* kArmorGetters[] = {
+    "get_Armor", "get_armor", "get_Armour", "get_armour", "get_ArmorValue", nullptr
+};
+inline const char* kNameGetters[] = {
+    "get_Nickname", "get_nickname", "get_PlayerName", "get_playerName",
+    "get_DisplayName", "get_Name", "get_name", nullptr
 };
 inline const char* kTeamGetters[]      = {
     "get_Team", "get_team", "get_TeamId", "get_teamId", "get_TeamID", nullptr

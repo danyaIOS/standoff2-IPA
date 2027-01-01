@@ -26,10 +26,12 @@ double nowSec() { return CFAbsoluteTimeGetCurrent(); }
 enum {
     kPropHealth = 0,
     kPropMaxHealth,
+    kPropArmor,
     kPropTeam,
     kPropDead,
     kPropAlive,
     kPropLocal,
+    kPropName,
     kPropCount
 };
 
@@ -45,6 +47,8 @@ struct ClassProbe {
     char name[64] = "";
     DbgAccessor prop[kPropCount];
 };
+
+struct Col4 { float r = 1, g = 1, b = 1, a = 1; };
 
 struct PlayerRecord {
     void* host = nullptr;
@@ -62,6 +66,15 @@ struct PlayerRecord {
     int boneScore[BoneId::kBoneCount] = {};
     int nBonesFound = 0;
     int bonesTries = 0;
+    void* chamsMats[16] = {};
+    Col4 chamsOrig[16] = {};
+    Col4 chamsLast;
+    int nChamsMats = 0;
+    int chamsTries = 0;
+    bool chamsApplied = false;
+    Vec3 lastCenter;
+    double lastCenterTime = 0.0;
+    Vec3 velocity;
     PlayerRecord() {
         for (int i = 0; i < kPropCount; i++) { bindObj[i] = -1; bindClass[i] = -1; }
     }
@@ -97,6 +110,8 @@ struct Runtime {
     void* kTransform = nullptr;
     void* kGameObject = nullptr;
     void* kResources = nullptr;
+    void* kRenderer = nullptr;
+    void* kMaterial = nullptr;
     bool playerIsComponent = false;
 
     // metadata fallbacks
@@ -113,6 +128,7 @@ struct Runtime {
     void* typePlayerManager = nullptr;
     void* typeComponent = nullptr;
     void* typeCamera = nullptr;
+    void* typeRenderer = nullptr;
 
     // MethodInfo* (all calls go through il2cpp_runtime_invoke)
     void* miCamMain = nullptr;
@@ -132,10 +148,16 @@ struct Runtime {
     void* miGetPos = nullptr;
     void* miGetRot = nullptr;
     void* miSetRot = nullptr;
+    void* miGetFov = nullptr;
+    void* miSetFov = nullptr;
     void* miFindObjects = nullptr;
     void* miFindByType2 = nullptr;
     void* miFindByType3 = nullptr;
     void* miFindAll = nullptr;
+    void* miGetCompInChildren = nullptr;
+    void* miGetRendererMaterial = nullptr;
+    void* miGetMaterialColor = nullptr;
+    void* miSetMaterialColor = nullptr;
 
     // Recoil fields (No Recoil)
     void* fRecoil[8] = {};
@@ -362,10 +384,8 @@ bool invokeBool(void* mi, void* obj, void** params, bool& out) {
     return unboxBool(invokeM(mi, obj, params), out);
 }
 
-bool objectName(void* obj, char* out, size_t cap) {
-    if (!obj || !R.miGetName || cap < 2) return false;
-    void* str = invokeM(R.miGetName, obj, nullptr);
-    if (!str) return false;
+bool stringToChars(void* str, char* out, size_t cap) {
+    if (!str || cap < 2) return false;
     int32_t len = 0;
     if (!mem::read((uintptr_t)str + 16, len)) return false;
     if (len <= 0) return false;
@@ -382,6 +402,13 @@ bool objectName(void* obj, char* out, size_t cap) {
     }
     out[o] = 0;
     return o > 0;
+}
+
+bool objectName(void* obj, char* out, size_t cap) {
+    if (!obj || !R.miGetName || cap < 2) return false;
+    void* str = invokeM(R.miGetName, obj, nullptr);
+    if (!str) return false;
+    return stringToChars(str, out, cap);
 }
 
 void* getComponentOfType(void* comp, void* typeObj) {
@@ -471,6 +498,7 @@ void* findObjectsAllArray(void* typeObj) {
 
 int typeNameVType(const char* tn) {
     if (!tn) return 0;
+    if (strstr(tn, "String")) return 4;
     if (strstr(tn, "Boolean")) return 3;
     if (strstr(tn, "Single") || strstr(tn, "Double") || strstr(tn, "float")) return 2;
     if (strstr(tn, "Int32") || strstr(tn, "UInt32") || strstr(tn, "Int16") ||
@@ -595,10 +623,12 @@ const char* const* fieldListFor(int prop) {
     switch (prop) {
         case kPropHealth:    return offsets::kHealthFields;
         case kPropMaxHealth: return offsets::kMaxHealthFields;
+        case kPropArmor:     return offsets::kArmorFields;
         case kPropTeam:      return offsets::kTeamFields;
         case kPropDead:      return offsets::kDeadFields;
         case kPropAlive:     return offsets::kAliveFields;
         case kPropLocal:     return offsets::kLocalFields;
+        case kPropName:      return offsets::kNameFields;
         default: return nullptr;
     }
 }
@@ -607,10 +637,12 @@ const char* const* getterListFor(int prop) {
     switch (prop) {
         case kPropHealth:    return offsets::kHealthGetters;
         case kPropMaxHealth: return offsets::kMaxHealthGetters;
+        case kPropArmor:     return offsets::kArmorGetters;
         case kPropTeam:      return offsets::kTeamGetters;
         case kPropDead:      return offsets::kDeadGetters;
         case kPropAlive:     return offsets::kAliveGetters;
         case kPropLocal:     return offsets::kLocalGetters;
+        case kPropName:      return offsets::kNameGetters;
         default: return nullptr;
     }
 }
@@ -669,6 +701,29 @@ bool readProp(const PlayerRecord& rec, int prop, float& out) {
     if (a.kind == 1) return readFieldValue(obj, a.ptr, a.vtype, out);
     if (a.kind == 2) return invokeGetter(obj, a.ptr, a.vtype, out);
     return false;
+}
+
+bool readPropString(const PlayerRecord& rec, int prop, char* out, size_t cap) {
+    if (prop < 0 || prop >= kPropCount || cap < 2) return false;
+    const int oi = rec.bindObj[prop];
+    const int ci = rec.bindClass[prop];
+    if (oi < 0 || ci < 0) return false;
+    if (oi >= (int)rec.objs.size()) return false;
+    if (ci >= (int)gClassProbes.size()) return false;
+    void* obj = rec.objs[(size_t)oi];
+    const DbgAccessor& a = gClassProbes[(size_t)ci].prop[prop];
+    void* str = nullptr;
+    if (a.kind == 1) {
+        if (api.field_get_value) {
+            api.field_get_value(obj, a.ptr, &str);
+        } else if (api.field_get_offset) {
+            str = mem::readOr<void*>((uintptr_t)obj + api.field_get_offset(a.ptr), nullptr);
+        }
+    } else if (a.kind == 2) {
+        str = invokeM(a.ptr, obj, nullptr);
+    }
+    if (!str) return false;
+    return stringToChars(str, out, cap);
 }
 
 // ---- bone names ------------------------------------------------------------
@@ -965,7 +1020,74 @@ bool rebuildRecord(PlayerRecord& rec, void* host, void* player, double now) {
         }
     }
     updateSummary(&rec);
+    if (rec.nChamsMats == 0 && rec.chamsTries < 2) collectChamsMaterials(rec, host);
     return true;
+}
+
+// ---- chams: tint the player renderers through Material.color --------------
+
+void collectChamsMaterials(PlayerRecord& rec, void* host) {
+    if (rec.nChamsMats > 0 || rec.chamsTries >= 2) return;
+    rec.chamsTries++;
+    if (!host || !R.miGetCompInChildren || !R.typeRenderer || !R.miGetRendererMaterial) return;
+    void* typeArg = R.typeRenderer;
+    void* params[1] = { &typeArg };
+    void* arr = invokeM(R.miGetCompInChildren, host, params);
+    if (!arr) return;
+    const uint64_t cnt = arrayCount(arr);
+    if (cnt == 0 || cnt > 64) return;
+    for (uint64_t i = 0; i < cnt && rec.nChamsMats < 16; i++) {
+        void* rend = arrayAt(arr, i);
+        if (!rend) continue;
+        void* mat = invokeM(R.miGetRendererMaterial, rend, nullptr);
+        if (!mat) continue;
+        bool dup = false;
+        for (int k = 0; k < rec.nChamsMats; k++) {
+            if (rec.chamsMats[k] == mat) { dup = true; break; }
+        }
+        if (!dup) rec.chamsMats[rec.nChamsMats++] = mat;
+    }
+}
+
+bool readMatColor(void* mat, Col4& out) {
+    if (!mat || !R.miGetMaterialColor || !api.object_unbox) return false;
+    void* res = invokeM(R.miGetMaterialColor, mat, nullptr);
+    if (!res) return false;
+    void* p = api.object_unbox(res);
+    if (!p) return false;
+    memcpy(&out, p, sizeof(Col4));
+    return true;
+}
+
+void writeMatColor(void* mat, const Col4& c) {
+    if (!mat || !R.miSetMaterialColor) return;
+    Col4 cc = c;
+    void* params[1] = { &cc };
+    invokeM(R.miSetMaterialColor, mat, params);
+}
+
+void applyChamsToRecord(PlayerRecord& rec, bool enable, const Col4& color) {
+    if (rec.nChamsMats <= 0) return;
+    if (!enable) {
+        if (!rec.chamsApplied) return;
+        for (int i = 0; i < rec.nChamsMats; i++) writeMatColor(rec.chamsMats[i], rec.chamsOrig[i]);
+        rec.chamsApplied = false;
+        return;
+    }
+    if (!rec.chamsApplied) {
+        for (int i = 0; i < rec.nChamsMats; i++) {
+            if (!readMatColor(rec.chamsMats[i], rec.chamsOrig[i])) {
+                rec.chamsOrig[i] = Col4{1, 1, 1, 1};
+            }
+        }
+        rec.chamsApplied = true;
+        rec.chamsLast = Col4{-999, -999, -999, -999};
+    }
+    if (fabsf(rec.chamsLast.r - color.r) < 0.01f &&
+        fabsf(rec.chamsLast.g - color.g) < 0.01f &&
+        fabsf(rec.chamsLast.b - color.b) < 0.01f) return;
+    for (int i = 0; i < rec.nChamsMats; i++) writeMatColor(rec.chamsMats[i], color);
+    rec.chamsLast = color;
 }
 
 PlayerRecord* getRecord(void* host, void* player, double now) {
@@ -1235,6 +1357,8 @@ void resolveLocked() {
     R.kTransform = findUnityClass(offsets::kUnityTransform);
     R.kGameObject = findUnityClass(offsets::kUnityGameObject);
     R.kResources = findUnityClass(offsets::kUnityResources);
+    R.kRenderer = findUnityClass("Renderer");
+    R.kMaterial = findUnityClass("Material");
     if (!R.kCamera || !R.kObject || !R.kComponent || !R.kTransform) return;
 
     R.kPlayer = nullptr;
@@ -1268,10 +1392,16 @@ void resolveLocked() {
     R.miGetPos          = findMethodHierarchy(R.kTransform, "get_position", 0);
     R.miGetRot          = findMethodHierarchy(R.kTransform, "get_rotation", 0);
     R.miSetRot          = findMethodHierarchy(R.kTransform, "set_rotation", 1);
+    R.miGetFov          = findMethodHierarchy(R.kCamera, "get_fieldOfView", 0);
+    R.miSetFov          = findMethodHierarchy(R.kCamera, "set_fieldOfView", 1);
     R.miFindObjects     = findMethodHierarchy(R.kObject, "FindObjectsOfType", 1);
     R.miFindByType2     = findMethodHierarchy(R.kObject, "FindObjectsByType", 2);
     R.miFindByType3     = findMethodHierarchy(R.kObject, "FindObjectsByType", 3);
     R.miFindAll         = R.kResources ? findMethodHierarchy(R.kResources, "FindObjectsOfTypeAll", 1) : nullptr;
+    R.miGetCompInChildren = findMethodHierarchy(R.kComponent, "GetComponentsInChildren", 1);
+    R.miGetRendererMaterial = R.kRenderer ? findMethodHierarchy(R.kRenderer, "get_material", 0) : nullptr;
+    R.miGetMaterialColor = R.kMaterial ? findMethodHierarchy(R.kMaterial, "get_color", 0) : nullptr;
+    R.miSetMaterialColor = R.kMaterial ? findMethodHierarchy(R.kMaterial, "set_color", 1) : nullptr;
 
     if (!R.miCamMain || !R.miW2S || !R.miPixW || !R.miPixH ||
         !R.miGetTransform || !R.miGetPos || !R.miGetRot || !R.miSetRot)
@@ -1287,6 +1417,7 @@ void resolveLocked() {
     R.typeCharView = R.kCharView ? typeObjectFor(R.kCharView) : nullptr;
     R.typePlayerManager = R.kPlayerManager ? typeObjectFor(R.kPlayerManager) : nullptr;
     R.typeCamera = typeObjectFor(R.kCamera);
+    R.typeRenderer = R.kRenderer ? typeObjectFor(R.kRenderer) : nullptr;
 
     scanRecoil();
 
@@ -1405,21 +1536,38 @@ Quat rotationTo(const Vec3& from, const Vec3& to) {
     return q;
 }
 
+bool anyFeatureEnabled() {
+    if (gCfg.esp || gCfg.espBox || gCfg.espCorners || gCfg.espSkeleton ||
+        gCfg.espHealth || gCfg.espArmor || gCfg.espName || gCfg.espWeapon ||
+        gCfg.espDistance || gCfg.espHeadDot || gCfg.espSnapline ||
+        gCfg.espOffscreen || gCfg.espSound || gCfg.espRadar || gCfg.showFov) return true;
+    if (gCfg.aimbot || gCfg.aimAssist || gCfg.silentAim || gCfg.vectorAim ||
+        gCfg.rage || gCfg.targetMarker) return true;
+    if (gCfg.noRecoil || gCfg.removeRecoil || gCfg.rcs || gCfg.standaloneRcs) return true;
+    if (gCfg.chamsEnemy || gCfg.chamsLocal || gCfg.chamsHands || gCfg.chamsGloves ||
+        gCfg.chamsWeapon) return true;
+    if (gCfg.nightMode || fabsf(gCfg.worldBrightness - 1.0f) > 0.01f) return true;
+    if (gCfg.cameraFov > 1.0f) return true;
+    return false;
+}
+
 void tick() {
     gEntities.clear();
     if (!R.resolved) resolveLocked();
     // With everything switched off the game is not touched at all: no managed
     // calls, no allocations, nothing for the anti-cheat to notice.
-    if (!gCfg.esp && !gCfg.aimbot && !gCfg.silentAim && !gCfg.rage && !gCfg.noRecoil) return;
+    if (!anyFeatureEnabled()) return;
     screenScale();
 
     if (!R.resolved) return;
 
     const double now = nowSec();
-    const bool aiming = gCfg.aimbot || gCfg.silentAim || gCfg.rage;
+    const bool aiming = gCfg.aimbot || gCfg.aimAssist || gCfg.silentAim ||
+                        gCfg.vectorAim || gCfg.rage;
     const double interval = aiming ? 0.04 : (double)offsets::kCollectInterval;
     if (now - R.lastCollect < interval) {
-        if (gCfg.noRecoil && now - R.lastRecoil > offsets::kRecoilInterval) {
+        if ((gCfg.noRecoil || gCfg.removeRecoil || gCfg.rcs || gCfg.standaloneRcs) &&
+            now - R.lastRecoil > offsets::kRecoilInterval) {
             R.lastRecoil = now;
             applyNoRecoilLocked();
         }
@@ -1449,6 +1597,11 @@ void tick() {
     Vec3 camPos;
     if (!invokeVec3(R.miGetPos, camT, nullptr, camPos)) return;
     R.camPos = camPos;
+    if (gCfg.cameraFov > 1.0f && R.miSetFov) {
+        float fov = gCfg.cameraFov;
+        void* params[1] = { &fov };
+        invokeM(R.miSetFov, cam, params);
+    }
 
     // --- gather player objects ---------------------------------------------
     std::vector<Source> sources;
@@ -1461,6 +1614,8 @@ void tick() {
 
     std::vector<Entity> list;
     list.reserve(16);
+    std::vector<PlayerRecord*> listRecs;
+    listRecs.reserve(16);
 
     void* localObj = nullptr;
     int localTeamVal = 0;
@@ -1489,6 +1644,12 @@ void tick() {
             maxHp = v;
         }
         if (maxHp < hp) maxHp = hp > 0.0f ? hp : 100.0f;
+        float armor = 0.0f;
+        if (readProp(*rec, kPropArmor, v) && isfinite(v) && v >= 0.0f && v <= 100000.0f) {
+            armor = v;
+        }
+        char playerName[32] = {};
+        readPropString(*rec, kPropName, playerName, sizeof(playerName));
         bool dead = false;
         if (readProp(*rec, kPropDead, v) && isfinite(v) && v != 0.0f) dead = true;
         if (readProp(*rec, kPropAlive, v) && isfinite(v) && v == 0.0f) dead = true;
@@ -1563,6 +1724,19 @@ void tick() {
         const float d = (center - R.camPos).length();
         if (d > offsets::kMaxCollectDist) continue;
 
+        // Smoothed velocity for movement prediction / extrapolation.
+        if (rec->lastCenterTime > 0.0) {
+            const double pdt = now - rec->lastCenterTime;
+            if (pdt > 0.004 && pdt < 0.5) {
+                Vec3 inst = (center - rec->lastCenter) * (float)(1.0 / pdt);
+                const float sp = inst.length();
+                if (sp > 30.0f) inst = inst * (30.0f / sp);
+                rec->velocity = rec->velocity * 0.45f + inst * 0.55f;
+            }
+        }
+        rec->lastCenter = center;
+        rec->lastCenterTime = now;
+
         Entity e;
         e.obj = rec->player ? rec->player : rec->host;
         e.feet = feet;
@@ -1571,6 +1745,9 @@ void tick() {
         e.dist = d;
         e.hp = hp;
         e.maxHp = maxHp;
+        e.armor = armor;
+        strlcpy(e.name, playerName, sizeof(e.name));
+        e.velocity = rec->velocity;
         e.alive = !dead;
         e.team = team;
 
@@ -1602,6 +1779,7 @@ void tick() {
         }
 
         list.push_back(e);
+        listRecs.push_back(rec);
     }
 
     if (list.empty()) {
@@ -1635,7 +1813,26 @@ void tick() {
         gEntities.push_back(e);
     }
 
-    if (gCfg.noRecoil && now - R.lastRecoil > offsets::kRecoilInterval) {
+    // Chams: tint enemy or local renderers; harmless when material access is
+    // unavailable (nothing is touched then).
+    const bool anyChams = gCfg.chamsEnemy || gCfg.chamsLocal || gCfg.chamsHands ||
+                          gCfg.chamsGloves || gCfg.chamsWeapon;
+    if (listRecs.size() == list.size() && !list.empty()) {
+        Col4 chamCol;
+        chamCol.r = gCfg.chamsR; chamCol.g = gCfg.chamsG; chamCol.b = gCfg.chamsB;
+        chamCol.a = 1.0f;
+        for (size_t i = 0; i < list.size() && i < listRecs.size(); i++) {
+            const bool isLocal = (localObj && list[i].obj == localObj);
+            bool enable;
+            if (!anyChams) enable = false;
+            else if (isLocal) enable = gCfg.chamsLocal || gCfg.chamsHands || gCfg.chamsGloves || gCfg.chamsWeapon;
+            else enable = gCfg.chamsEnemy;
+            applyChamsToRecord(*listRecs[i], enable, chamCol);
+        }
+    }
+
+    if ((gCfg.noRecoil || gCfg.removeRecoil || gCfg.rcs || gCfg.standaloneRcs) &&
+        now - R.lastRecoil > offsets::kRecoilInterval) {
         R.lastRecoil = now;
         applyNoRecoilLocked();
     }

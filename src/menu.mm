@@ -30,6 +30,11 @@ static UIColor* dcCardBg(void)  { return [UIColor colorWithRed:0.078f green:0.09
 static UIColor* dcNavy(void)    { return [UIColor colorWithRed:0.040f green:0.055f blue:0.090f alpha:0.96f]; }
 static UIColor* dcNavy2(void)   { return [UIColor colorWithRed:0.070f green:0.100f blue:0.160f alpha:0.96f]; }
 
+static NSString* dcFmtVal(float v, int dec) {
+    if (dec > 0) return [NSString stringWithFormat:@"%.*f", dec, v];
+    return [NSString stringWithFormat:@"%.0f", v];
+}
+
 // Writes the text to the clipboard and opens the system share sheet on top of
 // the overlay, so the value can also be copied or sent from there.
 static void dcShareText(NSString* text, UIView* source) {
@@ -133,7 +138,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _view  = [[UIView alloc] init];
+        UIScrollView* sv = [[UIScrollView alloc] init];
+        sv.backgroundColor = [UIColor clearColor];
+        sv.showsVerticalScrollIndicator = YES;
+        sv.showsHorizontalScrollIndicator = NO;
+        sv.alwaysBounceVertical = YES;
+        sv.delaysContentTouches = NO;
+        sv.canCancelContentTouches = YES;
+        _view  = sv;
         _left  = [NSMutableArray array];
         _leftH = [NSMutableArray array];
         _right = [NSMutableArray array];
@@ -381,6 +393,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) UIView* segControl;
 @property (nonatomic, strong) UITextField* lockKeyField;
 @property (nonatomic, strong) UILabel* lockStatusLabel;
+@property (nonatomic, strong) NSMutableArray<UISwitch*>* boundSwitches;
+@property (nonatomic, strong) NSMutableArray<NSValue*>* boundSwitchPtrs;
+@property (nonatomic, strong) NSMutableArray<UISlider*>* boundSliders;
+@property (nonatomic, strong) NSMutableArray<NSValue*>* boundSliderPtrs;
+@property (nonatomic, strong) NSMutableArray<NSNumber*>* boundSliderDec;
+@property (nonatomic, strong) NSMutableArray<UIButton*>* boundChoices;
+@property (nonatomic, strong) NSMutableArray<NSValue*>* boundChoicePtrs;
+@property (nonatomic, strong) NSMutableArray<NSArray<NSString*>*>* boundChoiceOptions;
 - (instancetype)initWithFrame:(CGRect)frame locked:(BOOL)locked;
 @end
 
@@ -400,6 +420,14 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         self.locked = locked;
         self.backgroundColor = [UIColor clearColor];
         self.syncs = [NSMutableArray array];
+        self.boundSwitches = [NSMutableArray array];
+        self.boundSwitchPtrs = [NSMutableArray array];
+        self.boundSliders = [NSMutableArray array];
+        self.boundSliderPtrs = [NSMutableArray array];
+        self.boundSliderDec = [NSMutableArray array];
+        self.boundChoices = [NSMutableArray array];
+        self.boundChoicePtrs = [NSMutableArray array];
+        self.boundChoiceOptions = [NSMutableArray array];
         [self buildPanel];
 
         __weak DCGlassPanelView* weakSelf = self;
@@ -707,6 +735,153 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self.syncs addObject:^{ block(sl); }];
 }
 
+#pragma mark - Bound feature rows
+
+- (void)onBoundSwitch:(UISwitch*)s {
+    NSInteger i = [s.accessibilityIdentifier integerValue];
+    if (i < 0 || i >= (NSInteger)self.boundSwitchPtrs.count) return;
+    bool* p = (bool*)self.boundSwitchPtrs[(NSUInteger)i].pointerValue;
+    if (p) *p = s.isOn;
+}
+
+- (void)onBoundSlider:(UISlider*)s {
+    NSInteger i = [s.accessibilityIdentifier integerValue];
+    if (i < 0 || i >= (NSInteger)self.boundSliderPtrs.count) return;
+    float* p = (float*)self.boundSliderPtrs[(NSUInteger)i].pointerValue;
+    if (p) *p = s.value;
+    int dec = [self.boundSliderDec[(NSUInteger)i] intValue];
+    UILabel* val = (UILabel*)[s.superview viewWithTag:4];
+    if (val) val.text = dcFmtVal(s.value, dec);
+}
+
+- (void)onBoundChoice:(UIButton*)b {
+    NSInteger i = [b.accessibilityIdentifier integerValue];
+    if (i < 0 || i >= (NSInteger)self.boundChoicePtrs.count) return;
+    int* p = (int*)self.boundChoicePtrs[(NSUInteger)i].pointerValue;
+    NSArray<NSString*>* opts = self.boundChoiceOptions[(NSUInteger)i];
+    if (!p || opts.count == 0) return;
+    int v = *p;
+    v = (v + 1) % (int)opts.count;
+    if (v < 0) v = 0;
+    *p = v;
+    [b setTitle:opts[(NSUInteger)v] forState:UIControlStateNormal];
+}
+
+- (void)syncBoundControls {
+    const NSUInteger ns = MIN(self.boundSwitches.count, self.boundSwitchPtrs.count);
+    for (NSUInteger i = 0; i < ns; i++) {
+        bool* p = (bool*)self.boundSwitchPtrs[i].pointerValue;
+        if (p) self.boundSwitches[i].on = *p;
+    }
+    const NSUInteger nsl = MIN(self.boundSliders.count, self.boundSliderPtrs.count);
+    for (NSUInteger i = 0; i < nsl; i++) {
+        float* p = (float*)self.boundSliderPtrs[i].pointerValue;
+        if (!p) continue;
+        UISlider* sl = self.boundSliders[i];
+        sl.value = *p;
+        UILabel* val = (UILabel*)[sl.superview viewWithTag:4];
+        if (val) val.text = dcFmtVal(*p, [self.boundSliderDec[i] intValue]);
+    }
+    const NSUInteger nc = MIN(self.boundChoices.count, self.boundChoicePtrs.count);
+    for (NSUInteger i = 0; i < nc; i++) {
+        int* p = (int*)self.boundChoicePtrs[i].pointerValue;
+        NSArray<NSString*>* opts = self.boundChoiceOptions[i];
+        if (!p || opts.count == 0) continue;
+        int v = *p;
+        if (v < 0) v = 0;
+        if (v >= (int)opts.count) v = (int)opts.count - 1;
+        [self.boundChoices[i] setTitle:opts[(NSUInteger)v] forState:UIControlStateNormal];
+    }
+}
+
+- (void)addToggleRow:(DCPanelPage*)pg title:(NSString*)title icon:(NSString*)icon ptr:(bool*)ptr {
+    UIView* c = [self switchCard:title icon:icon on:(ptr ? *ptr : false)
+                         action:@selector(onBoundSwitch:)];
+    UISwitch* sw = (UISwitch*)[c viewWithTag:3];
+    NSInteger idx = (NSInteger)self.boundSwitches.count;
+    sw.accessibilityIdentifier = [NSString stringWithFormat:@"%ld", (long)idx];
+    [self.boundSwitches addObject:sw];
+    [self.boundSwitchPtrs addObject:[NSValue valueWithPointer:ptr]];
+    [self addCard:c to:pg right:NO h:38.0f];
+}
+
+- (void)addSliderRow:(DCPanelPage*)pg title:(NSString*)title ptr:(float*)ptr
+                 min:(float)mn max:(float)mx dec:(int)dec {
+    float val = ptr ? *ptr : mn;
+    if (val < mn) val = mn;
+    if (val > mx) val = mx;
+    UIView* c = [self sliderCard:title min:mn max:mx value:val action:@selector(onBoundSlider:)];
+    UISlider* sl = (UISlider*)[c viewWithTag:3];
+    UILabel* lbl = (UILabel*)[c viewWithTag:4];
+    if (lbl) lbl.text = dcFmtVal(val, dec);
+    NSInteger idx = (NSInteger)self.boundSliders.count;
+    sl.accessibilityIdentifier = [NSString stringWithFormat:@"%ld", (long)idx];
+    [self.boundSliders addObject:sl];
+    [self.boundSliderPtrs addObject:[NSValue valueWithPointer:ptr]];
+    [self.boundSliderDec addObject:@(dec)];
+    [self addCard:c to:pg right:NO h:50.0f];
+}
+
+- (void)addChoiceRow:(DCPanelPage*)pg title:(NSString*)title icon:(NSString*)icon
+                 ptr:(int*)ptr options:(NSArray<NSString*>*)options {
+    UIView* c = [self card];
+    c.tag = 111;
+
+    UIView* box = [[UIView alloc] init];
+    box.tag = 9;
+    box.backgroundColor = [dcBlue() colorWithAlphaComponent:0.16f];
+    box.layer.cornerRadius = 9.0f;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    box.layer.borderWidth = 0.6f;
+    box.layer.borderColor = [dcBlue() colorWithAlphaComponent:0.30f].CGColor;
+    [c addSubview:box];
+
+    UIImageView* iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:icon]];
+    iv.tag = 1;
+    iv.tintColor = dcAccent2();
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    [box addSubview:iv];
+
+    UILabel* l = [[UILabel alloc] init];
+    l.tag = 2;
+    l.text = title;
+    l.textColor = dcText();
+    l.adjustsFontSizeToFitWidth = YES;
+    l.minimumScaleFactor = 0.7f;
+    [c addSubview:l];
+
+    int v = ptr ? *ptr : 0;
+    if (options.count == 0) v = 0;
+    if (v < 0) v = 0;
+    if (v >= (int)options.count) v = (int)MAX((NSInteger)0, (NSInteger)options.count - 1);
+    UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.tag = 3;
+    b.backgroundColor = [dcBlue() colorWithAlphaComponent:0.16f];
+    b.layer.cornerRadius = 9.0f;
+    b.layer.borderWidth = 0.7f;
+    b.layer.borderColor = [dcBlue() colorWithAlphaComponent:0.38f].CGColor;
+    b.titleLabel.font = [UIFont systemFontOfSize:9.0f weight:UIFontWeightBold];
+    [b setTitleColor:dcAccent2() forState:UIControlStateNormal];
+    if (options.count > 0) [b setTitle:options[(NSUInteger)v] forState:UIControlStateNormal];
+    [b addTarget:self action:@selector(onBoundChoice:) forControlEvents:UIControlEventTouchUpInside];
+    [c addSubview:b];
+
+    NSInteger idx = (NSInteger)self.boundChoices.count;
+    b.accessibilityIdentifier = [NSString stringWithFormat:@"%ld", (long)idx];
+    [self.boundChoices addObject:b];
+    [self.boundChoicePtrs addObject:[NSValue valueWithPointer:ptr]];
+    [self.boundChoiceOptions addObject:options ?: @[]];
+    [self addCard:c to:pg right:NO h:38.0f];
+}
+
+- (void)addSectionRow:(DCPanelPage*)pg title:(NSString*)title {
+    [self addCard:[self sectionCard:title] to:pg right:NO h:16.0f];
+}
+
+- (void)addInfoRow:(DCPanelPage*)pg text:(NSString*)text {
+    [self addCard:[self infoCard:text] to:pg right:NO h:44.0f];
+}
+
 #pragma mark - Pages
 
 - (DCPanelPage*)buildESP {
@@ -926,6 +1101,221 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [self addCard:[self actionCard:OBFNS("Copy Key") action:@selector(onCopyGeneratedKey)]
                 to:pg right:YES h:34.0f];
 
+    return pg;
+}
+
+#pragma mark - Feature pages
+
+- (DCPanelPage*)buildRagePage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("RAGE")];
+    [self addToggleRow:pg title:OBFNS("Rage Mode") icon:@"flame.fill" ptr:&gCfg.rage];
+    [self addToggleRow:pg title:OBFNS("Vector Aim") icon:@"scope" ptr:&gCfg.vectorAim];
+    [self addToggleRow:pg title:OBFNS("Silent Aim") icon:@"bolt.fill" ptr:&gCfg.silentAim];
+    [self addSliderRow:pg title:OBFNS("Rage FOV") ptr:&gCfg.rageFov min:40 max:620 dec:0];
+    [self addSliderRow:pg title:OBFNS("Aim FOV") ptr:&gCfg.aimFov min:20 max:420 dec:0];
+    [self addSectionRow:pg title:OBFNS("Abuse")];
+    [self addToggleRow:pg title:OBFNS("Automatic Fire") icon:@"flame" ptr:&gCfg.automaticFire];
+    [self addToggleRow:pg title:OBFNS("Quick Scope") icon:@"camera.viewfinder" ptr:&gCfg.quickScope];
+    [self addToggleRow:pg title:OBFNS("Aim Through Walls") icon:@"square.stack.3d.up" ptr:&gCfg.aimThroughWalls];
+    [self addToggleRow:pg title:OBFNS("AutoWall") icon:@"arrow.up.right.square" ptr:&gCfg.autoWall];
+    [self addToggleRow:pg title:OBFNS("Visible Check") icon:@"eye" ptr:&gCfg.visibleCheck];
+    [self addToggleRow:pg title:OBFNS("Resolver") icon:@"arrow.triangle.2.circlepath" ptr:&gCfg.resolver];
+    [self addToggleRow:pg title:OBFNS("Movement Prediction") icon:@"figure.walk" ptr:&gCfg.prediction];
+    [self addToggleRow:pg title:OBFNS("Extrapolation") icon:@"arrow.right.to.line" ptr:&gCfg.extrapolation];
+    [self addSliderRow:pg title:OBFNS("Extrapolation Time") ptr:&gCfg.extrapolationTime min:0 max:0.3f dec:2];
+    [self addToggleRow:pg title:OBFNS("Multipoint") icon:@"dot.scope" ptr:&gCfg.multipoint];
+    [self addSliderRow:pg title:OBFNS("Point Scale") ptr:&gCfg.pointScale min:0 max:1 dec:2];
+    [self addChoiceRow:pg title:OBFNS("Hitbox Selection") icon:@"target" ptr:&gCfg.hitbox
+               options:@[OBFNS("Head"), OBFNS("Neck"), OBFNS("Chest"), OBFNS("Pelvis")]];
+    [self addSliderRow:pg title:OBFNS("Minimum Hit Chance") ptr:&gCfg.minHitChance min:0 max:100 dec:0];
+    [self addToggleRow:pg title:OBFNS("Minimum Damage / HP+") icon:@"heart" ptr:&gCfg.hpPlus];
+    [self addSliderRow:pg title:OBFNS("Minimum Damage") ptr:&gCfg.minDamage min:0 max:100 dec:0];
+    [self addToggleRow:pg title:OBFNS("Remove Recoil") icon:@"arrow.up.arrow.down" ptr:&gCfg.removeRecoil];
+    [self addToggleRow:pg title:OBFNS("Remove Spread") icon:@"arrow.left.and.right" ptr:&gCfg.removeSpread];
+    [self addToggleRow:pg title:OBFNS("Knifebot") icon:@"scissors" ptr:&gCfg.knifebot];
+    [self addSectionRow:pg title:OBFNS("Weapon profiles")];
+    [self addSliderRow:pg title:OBFNS("Weapon Profile (0=Global)") ptr:&gCfg.weaponProfile min:0 max:28 dec:0];
+    [self addChoiceRow:pg title:OBFNS("Weapon Category") icon:@"square.grid.2x2" ptr:&gCfg.weaponCategory
+               options:@[OBFNS("Global"), OBFNS("Rifles"), OBFNS("Pistols"), OBFNS("Shotguns"), OBFNS("Snipers")]];
+    [self addInfoRow:pg text:OBFNS("28 individual weapon profiles + Global: profile 0 applies to every weapon, 1..28 override per weapon slot.")];
+    return pg;
+}
+
+- (DCPanelPage*)buildLegitPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("LEGIT AIM")];
+    [self addToggleRow:pg title:OBFNS("Aim Assist") icon:@"scope" ptr:&gCfg.aimAssist];
+    [self addToggleRow:pg title:OBFNS("Aim Bot") icon:@"scope" ptr:&gCfg.aimbot];
+    [self addSliderRow:pg title:OBFNS("Aim FOV") ptr:&gCfg.aimFov min:20 max:420 dec:0];
+    [self addToggleRow:pg title:OBFNS("Draw FOV") icon:@"circle.dashed" ptr:&gCfg.showFov];
+    [self addToggleRow:pg title:OBFNS("Target Marker") icon:@"target" ptr:&gCfg.targetMarker];
+    [self addSliderRow:pg title:OBFNS("Smooth / Response Time") ptr:&gCfg.aimSmooth min:1 max:16 dec:0];
+    [self addSliderRow:pg title:OBFNS("Aim Strength") ptr:&gCfg.aimStrength min:0.1f max:1.5f dec:2];
+    [self addChoiceRow:pg title:OBFNS("Smoothing") icon:@"chart.line.uptrend.xyaxis" ptr:&gCfg.smoothingMode
+               options:@[OBFNS("Exponential"), OBFNS("Linear")]];
+    [self addSliderRow:pg title:OBFNS("Deadzone") ptr:&gCfg.deadzone min:0 max:80 dec:0];
+    [self addToggleRow:pg title:OBFNS("Target Lock") icon:@"lock.fill" ptr:&gCfg.targetLock];
+    [self addChoiceRow:pg title:OBFNS("Target Priority") icon:@"list.number" ptr:&gCfg.targetPriority
+               options:@[OBFNS("Crosshair"), OBFNS("Distance"), OBFNS("Health")]];
+    [self addChoiceRow:pg title:OBFNS("Hitbox Priority") icon:@"target" ptr:&gCfg.hitboxPriority
+               options:@[OBFNS("Head"), OBFNS("Chest"), OBFNS("Nearest")]];
+    [self addSliderRow:pg title:OBFNS("Reaction Delay") ptr:&gCfg.reactionDelay min:0 max:0.5f dec:2];
+    [self addSliderRow:pg title:OBFNS("Max Distance") ptr:&gCfg.maxDistance min:10 max:420 dec:0];
+    [self addToggleRow:pg title:OBFNS("RCS") icon:@"arrow.down.right" ptr:&gCfg.rcs];
+    [self addToggleRow:pg title:OBFNS("Standalone RCS") icon:@"arrow.up.left" ptr:&gCfg.standaloneRcs];
+    [self addToggleRow:pg title:OBFNS("Triggerbot") icon:@"hand.tap.fill" ptr:&gCfg.triggerbot];
+    [self addSliderRow:pg title:OBFNS("Trigger Delay") ptr:&gCfg.triggerDelay min:0 max:0.5f dec:2];
+    [self addSliderRow:pg title:OBFNS("Shot Interval") ptr:&gCfg.shotInterval min:0 max:0.5f dec:2];
+    [self addToggleRow:pg title:OBFNS("Scoped Only") icon:@"scope" ptr:&gCfg.scopedOnly];
+    [self addToggleRow:pg title:OBFNS("Visible / Smoke / Flash Check") icon:@"eye" ptr:&gCfg.smokeFlashCheck];
+    [self addToggleRow:pg title:OBFNS("On Ground Only") icon:@"arrow.down.to.line" ptr:&gCfg.onGroundOnly];
+    [self addToggleRow:pg title:OBFNS("Backtrack") icon:@"clock.arrow.circlepath" ptr:&gCfg.backtrack];
+    [self addSliderRow:pg title:OBFNS("Backtrack Ms") ptr:&gCfg.backtrackMs min:0 max:300 dec:0];
+    [self addToggleRow:pg title:OBFNS("Knifebot") icon:@"scissors" ptr:&gCfg.knifebot];
+    [self addChoiceRow:pg title:OBFNS("Weapon Category Profile") icon:@"square.grid.2x2" ptr:&gCfg.weaponCategory
+               options:@[OBFNS("Global"), OBFNS("Rifles"), OBFNS("Pistols"), OBFNS("Shotguns"), OBFNS("Snipers")]];
+    return pg;
+}
+
+- (DCPanelPage*)buildAntiAimPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("ANTI-AIM")];
+    [self addToggleRow:pg title:OBFNS("Pitch") icon:@"arrow.up.and.down" ptr:&gCfg.aaPitch];
+    [self addToggleRow:pg title:OBFNS("Yaw") icon:@"arrow.left.and.right" ptr:&gCfg.aaYaw];
+    [self addToggleRow:pg title:OBFNS("Static Yaw") icon:@"lock" ptr:&gCfg.aaStaticYaw];
+    [self addToggleRow:pg title:OBFNS("Freestanding") icon:@"figure.stand" ptr:&gCfg.aaFreestanding];
+    [self addToggleRow:pg title:OBFNS("Defensive Anti-Aim") icon:@"shield.fill" ptr:&gCfg.aaDefensive];
+    [self addSliderRow:pg title:OBFNS("Defensive Window") ptr:&gCfg.aaDefensiveWindow min:0 max:1 dec:2];
+    [self addToggleRow:pg title:OBFNS("Desync Yaw") icon:@"arrow.triangle.swap" ptr:&gCfg.aaSpin];
+    [self addSliderRow:pg title:OBFNS("Desync Yaw Value") ptr:&gCfg.aaDesyncYaw min:-90 max:90 dec:0];
+    [self addSliderRow:pg title:OBFNS("Desync Distance") ptr:&gCfg.aaDesyncDistance min:0 max:100 dec:0];
+    [self addToggleRow:pg title:OBFNS("Spin") icon:@"arrow.clockwise" ptr:&gCfg.aaSpin];
+    [self addSliderRow:pg title:OBFNS("Spin Speed") ptr:&gCfg.aaSpinSpeed min:1 max:30 dec:0];
+    [self addToggleRow:pg title:OBFNS("Jitter") icon:@"waveform.path" ptr:&gCfg.aaJitter];
+    [self addToggleRow:pg title:OBFNS("Yaw Modifier") icon:@"slider.horizontal.3" ptr:&gCfg.aaYawModifier];
+    [self addToggleRow:pg title:OBFNS("Adaptive Fakelag") icon:@"timer" ptr:&gCfg.aaFakeLag];
+    [self addToggleRow:pg title:OBFNS("Hide Shot Angles") icon:@"eye.slash" ptr:&gCfg.aaHideShot];
+    [self addSectionRow:pg title:OBFNS("Angles")];
+    [self addSliderRow:pg title:OBFNS("Pitch") ptr:&gCfg.aaPitchValue min:-89 max:89 dec:0];
+    [self addSliderRow:pg title:OBFNS("Yaw") ptr:&gCfg.aaYawValue min:-180 max:180 dec:0];
+    [self addSliderRow:pg title:OBFNS("Yaw Base") ptr:&gCfg.aaYawBase min:-180 max:180 dec:0];
+    [self addSliderRow:pg title:OBFNS("Yaw Offset") ptr:&gCfg.aaYawOffset min:-180 max:180 dec:0];
+    return pg;
+}
+
+- (DCPanelPage*)buildVisualsPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("PLAYER VISUALS")];
+    [self addToggleRow:pg title:OBFNS("Enable ESP") icon:@"eye.fill" ptr:&gCfg.esp];
+    [self addToggleRow:pg title:OBFNS("Box ESP") icon:@"rectangle" ptr:&gCfg.espBox];
+    [self addToggleRow:pg title:OBFNS("Corner Box") icon:@"viewfinder" ptr:&gCfg.espCorners];
+    [self addToggleRow:pg title:OBFNS("Name ESP") icon:@"character.textbox" ptr:&gCfg.espName];
+    [self addToggleRow:pg title:OBFNS("Health ESP") icon:@"heart.fill" ptr:&gCfg.espHealth];
+    [self addToggleRow:pg title:OBFNS("Armor ESP") icon:@"shield.lefthalf.filled" ptr:&gCfg.espArmor];
+    [self addToggleRow:pg title:OBFNS("Skeleton ESP") icon:@"figure.stand" ptr:&gCfg.espSkeleton];
+    [self addToggleRow:pg title:OBFNS("Weapon Name / Icon") icon:@"gun" ptr:&gCfg.espWeapon];
+    [self addToggleRow:pg title:OBFNS("Head Dot") icon:@"circle.fill" ptr:&gCfg.espHeadDot];
+    [self addToggleRow:pg title:OBFNS("Snapline") icon:@"line.diagonal" ptr:&gCfg.espSnapline];
+    [self addToggleRow:pg title:OBFNS("Distance Text") icon:@"textformat.123" ptr:&gCfg.espDistance];
+    [self addToggleRow:pg title:OBFNS("Offscreen Indicators") icon:@"arrow.up.left.circle" ptr:&gCfg.espOffscreen];
+    [self addToggleRow:pg title:OBFNS("Sound ESP") icon:@"waveform" ptr:&gCfg.espSound];
+    [self addToggleRow:pg title:OBFNS("Radar Hack") icon:@"map" ptr:&gCfg.espRadar];
+    [self addToggleRow:pg title:OBFNS("FOV Circle") icon:@"circle.dashed" ptr:&gCfg.showFov];
+    [self addToggleRow:pg title:OBFNS("Team Check") icon:@"person.2.fill" ptr:&gCfg.teamCheck];
+    [self addInfoRow:pg text:OBFNS("ESP works through walls. Name and Armor are read from the live player metadata when the game exposes them.")];
+    return pg;
+}
+
+- (DCPanelPage*)buildChamsPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("CHAMS")];
+    [self addToggleRow:pg title:OBFNS("Enemy Chams") icon:@"person.fill" ptr:&gCfg.chamsEnemy];
+    [self addToggleRow:pg title:OBFNS("Local Model Chams") icon:@"person.crop.circle" ptr:&gCfg.chamsLocal];
+    [self addToggleRow:pg title:OBFNS("Hands Chams") icon:@"hand.raised.fill" ptr:&gCfg.chamsHands];
+    [self addToggleRow:pg title:OBFNS("Gloves Chams") icon:@"hand.raised" ptr:&gCfg.chamsGloves];
+    [self addToggleRow:pg title:OBFNS("Weapon Chams") icon:@"gun" ptr:&gCfg.chamsWeapon];
+    [self addToggleRow:pg title:OBFNS("Visible Only") icon:@"eye" ptr:&gCfg.chamsVisible];
+    [self addToggleRow:pg title:OBFNS("Invisible Only") icon:@"eye.slash" ptr:&gCfg.chamsInvisible];
+    [self addToggleRow:pg title:OBFNS("Overlay") icon:@"square.stack" ptr:&gCfg.chamsOverlay];
+    [self addToggleRow:pg title:OBFNS("History Chams") icon:@"clock.arrow.circlepath" ptr:&gCfg.chamsHistory];
+    [self addSliderRow:pg title:OBFNS("Intensity") ptr:&gCfg.chamsIntensity min:0 max:1 dec:2];
+    [self addChoiceRow:pg title:OBFNS("Material") icon:@"paintpalette.fill" ptr:&gCfg.chamsStyle
+               options:@[OBFNS("Flat"), OBFNS("Material"), OBFNS("Glow"), OBFNS("Aurora"), OBFNS("Crystal")]];
+    [self addSliderRow:pg title:OBFNS("Color R") ptr:&gCfg.chamsR min:0 max:1 dec:2];
+    [self addSliderRow:pg title:OBFNS("Color G") ptr:&gCfg.chamsG min:0 max:1 dec:2];
+    [self addSliderRow:pg title:OBFNS("Color B") ptr:&gCfg.chamsB min:0 max:1 dec:2];
+    [self addInfoRow:pg text:OBFNS("Flat / Material / Glow / Aurora / Crystal presets tint the character renderers. History chams keeps previous positions.")];
+    return pg;
+}
+
+- (DCPanelPage*)buildWorldPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("WORLD VISUALS")];
+    [self addToggleRow:pg title:OBFNS("Night Mode") icon:@"moon.stars.fill" ptr:&gCfg.nightMode];
+    [self addSliderRow:pg title:OBFNS("World Brightness") ptr:&gCfg.worldBrightness min:0.4f max:1.6f dec:2];
+    [self addToggleRow:pg title:OBFNS("Sky Color") icon:@"cloud.sun.fill" ptr:&gCfg.skyColor];
+    [self addSliderRow:pg title:OBFNS("Sky R") ptr:&gCfg.skyR min:0 max:1 dec:2];
+    [self addSliderRow:pg title:OBFNS("Sky G") ptr:&gCfg.skyG min:0 max:1 dec:2];
+    [self addSliderRow:pg title:OBFNS("Sky B") ptr:&gCfg.skyB min:0 max:1 dec:2];
+    [self addToggleRow:pg title:OBFNS("Fog Changer") icon:@"cloud.fog.fill" ptr:&gCfg.fogChanger];
+    [self addSliderRow:pg title:OBFNS("Fog Density") ptr:&gCfg.fogDensity min:0 max:0.1f dec:3];
+    [self addToggleRow:pg title:OBFNS("Color Grading") icon:@"camera.filters" ptr:&gCfg.colorGrading];
+    [self addToggleRow:pg title:OBFNS("Bloom") icon:@"sun.max.fill" ptr:&gCfg.bloom];
+    [self addToggleRow:pg title:OBFNS("Vignette") icon:@"circle.circle" ptr:&gCfg.vignette];
+    [self addChoiceRow:pg title:OBFNS("Snowflakes / Rain / Embers") icon:@"cloud.snow.fill" ptr:&gCfg.weather
+               options:@[OBFNS("Off"), OBFNS("Snow"), OBFNS("Rain"), OBFNS("Embers")]];
+    [self addToggleRow:pg title:OBFNS("Bullet Tracers") icon:@"scribble" ptr:&gCfg.bulletTracers];
+    [self addChoiceRow:pg title:OBFNS("Death Effect") icon:@"burst.fill" ptr:&gCfg.deathEffect
+               options:@[OBFNS("Off"), OBFNS("Particles"), OBFNS("Ring"), OBFNS("Soul")]];
+    [self addToggleRow:pg title:OBFNS("Grenade Prediction") icon:@"scope" ptr:&gCfg.grenadePrediction];
+    [self addToggleRow:pg title:OBFNS("Grenade Warning") icon:@"exclamationmark.triangle.fill" ptr:&gCfg.grenadeWarning];
+    [self addToggleRow:pg title:OBFNS("Grenade Damage Estimate") icon:@"heart.text.square" ptr:&gCfg.grenadeDamage];
+    [self addChoiceRow:pg title:OBFNS("Environment Preset") icon:@"wand.and.stars" ptr:&gCfg.worldPreset
+               options:@[OBFNS("Default"), OBFNS("Night"), OBFNS("Snow"), OBFNS("Cinematic")]];
+    return pg;
+}
+
+- (DCPanelPage*)buildCameraPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("CAMERA")];
+    [self addToggleRow:pg title:OBFNS("Thirdperson") icon:@"person.crop.square" ptr:&gCfg.thirdperson];
+    [self addSliderRow:pg title:OBFNS("Thirdperson Distance") ptr:&gCfg.thirdpersonDistance min:1 max:8 dec:1];
+    [self addToggleRow:pg title:OBFNS("Aspect Ratio") icon:@"rectangle.arrowtriangle.2.inward" ptr:&gCfg.aspectOverride];
+    [self addSliderRow:pg title:OBFNS("Aspect Ratio") ptr:&gCfg.aspectRatio min:1.0f max:3.0f dec:2];
+    [self addSliderRow:pg title:OBFNS("Camera FOV (0 = Game)") ptr:&gCfg.cameraFov min:0 max:120 dec:0];
+    [self addSliderRow:pg title:OBFNS("Viewmodel FOV") ptr:&gCfg.viewmodelFov min:0 max:120 dec:0];
+    [self addSliderRow:pg title:OBFNS("Viewmodel X") ptr:&gCfg.viewmodelX min:-5 max:5 dec:2];
+    [self addSliderRow:pg title:OBFNS("Viewmodel Y") ptr:&gCfg.viewmodelY min:-5 max:5 dec:2];
+    [self addSliderRow:pg title:OBFNS("Viewmodel Z") ptr:&gCfg.viewmodelZ min:-5 max:5 dec:2];
+    [self addToggleRow:pg title:OBFNS("Custom Scope") icon:@"scope" ptr:&gCfg.customScope];
+    [self addToggleRow:pg title:OBFNS("Override Zoom") icon:@"plus.magnifyingglass" ptr:&gCfg.overrideZoom];
+    [self addToggleRow:pg title:OBFNS("Remove Smoke") icon:@"smoke.fill" ptr:&gCfg.removeSmoke];
+    [self addToggleRow:pg title:OBFNS("Remove Flash") icon:@"bolt.fill" ptr:&gCfg.removeFlash];
+    [self addToggleRow:pg title:OBFNS("Remove Scope Overlay") icon:@"scope" ptr:&gCfg.removeScopeOverlay];
+    [self addToggleRow:pg title:OBFNS("Remove Recoil Overlay") icon:@"arrow.up.arrow.down" ptr:&gCfg.removeRecoilOverlay];
+    return pg;
+}
+
+- (DCPanelPage*)buildMiscPage {
+    DCPanelPage* pg = [[DCPanelPage alloc] init];
+    [self addSectionRow:pg title:OBFNS("MISC")];
+    [self addToggleRow:pg title:OBFNS("Strafe Assist") icon:@"arrow.left.arrow.right" ptr:&gCfg.strafeAssist];
+    [self addToggleRow:pg title:OBFNS("Auto Accept") icon:@"checkmark.circle.fill" ptr:&gCfg.autoAccept];
+    [self addToggleRow:pg title:OBFNS("Dodge Match") icon:@"arrow.uturn.backward.circle" ptr:&gCfg.dodgeMatch];
+    [self addToggleRow:pg title:OBFNS("Bomb Info") icon:@"bomb.fill" ptr:&gCfg.bombInfo];
+    [self addChoiceRow:pg title:OBFNS("Hit Sounds") icon:@"speaker.wave.2.fill" ptr:&gCfg.hitSound
+               options:@[OBFNS("Off"), OBFNS("Sound 1"), OBFNS("Sound 2"), OBFNS("Sound 3"), OBFNS("Sound 4"), OBFNS("Sound 5")]];
+    [self addToggleRow:pg title:OBFNS("Hit Logs") icon:@"list.bullet.rectangle" ptr:&gCfg.hitLogs];
+    [self addToggleRow:pg title:OBFNS("Miss Logs") icon:@"list.bullet" ptr:&gCfg.missLogs];
+    [self addToggleRow:pg title:OBFNS("Enemy Chat Revealer") icon:@"bubble.left.and.bubble.right.fill" ptr:&gCfg.enemyChat];
+    [self addToggleRow:pg title:OBFNS("Trashtalk / Custom Messages") icon:@"text.bubble.fill" ptr:&gCfg.trashtalk];
+    [self addToggleRow:pg title:OBFNS("Player List") icon:@"person.3.fill" ptr:&gCfg.playerList];
+    [self addToggleRow:pg title:OBFNS("Ignore ESP / Aim") icon:@"eye.slash.fill" ptr:&gCfg.ignoreEspAim];
+    [self addChoiceRow:pg title:OBFNS("Priority") icon:@"flag.fill" ptr:&gCfg.priority
+               options:@[OBFNS("Normal"), OBFNS("High Priority"), OBFNS("Body Priority")]];
+    [self addToggleRow:pg title:OBFNS("Hide from Screen (Overlay)") icon:@"eye.slash" ptr:&gCfg.hideFromCapture];
+    [self addInfoRow:pg text:OBFNS("Player List, hit logs and chat utilities use the live player names/health discovered at runtime.")];
     return pg;
 }
 
@@ -1185,10 +1575,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     brandLabel.minimumScaleFactor = 0.7f;
     [sidebar addSubview:brandLabel];
 
-    // --- tab strip (vertical, icon + label) ------------------------------
-    UIView* tabs = [[UIView alloc] init];
+    // --- tab strip (vertical, scrollable) --------------------------------
+    UIScrollView* tabs = [[UIScrollView alloc] init];
     tabs.tag = 34;
     tabs.backgroundColor = [UIColor clearColor];
+    tabs.showsVerticalScrollIndicator = NO;
+    tabs.showsHorizontalScrollIndicator = NO;
+    tabs.alwaysBounceVertical = YES;
+    tabs.delaysContentTouches = NO;
+    tabs.canCancelContentTouches = YES;
     [sidebar addSubview:tabs];
 
     UIView* indicator = [[UIView alloc] init];
@@ -1200,10 +1595,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.tabIndicator = indicator;
 
     NSArray<NSArray<NSString*>*>* defs = @[
-        @[OBFNS("ESP"),    @"eye.fill"],
-        @[OBFNS("AIM"),    @"scope"],
-        @[OBFNS("RAGE"),   @"flame.fill"],
-        @[OBFNS("DEVICE"), @"iphone"],
+        @[OBFNS("RAGE"),     @"flame.fill"],
+        @[OBFNS("LEGIT"),    @"scope"],
+        @[OBFNS("ANTI-AIM"), @"shield.lefthalf.filled"],
+        @[OBFNS("VISUALS"),  @"eye.fill"],
+        @[OBFNS("CHAMS"),    @"paintpalette.fill"],
+        @[OBFNS("WORLD"),    @"globe"],
+        @[OBFNS("CAMERA"),   @"camera.fill"],
+        @[OBFNS("MISC"),     @"ellipsis.circle.fill"],
+        @[OBFNS("DEVICE"),   @"iphone"],
     ];
     NSMutableArray<UIView*>* tvs = [NSMutableArray array];
     NSMutableArray<UIView*>* icons = [NSMutableArray array];
@@ -1273,13 +1673,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     // --- content header (page title + subtitle) ---------------------------
     UILabel* pageTitle = [[UILabel alloc] init];
     pageTitle.tag = 40;
-    pageTitle.text = OBFNS("ESP");
+    pageTitle.text = OBFNS("RAGE");
     pageTitle.textColor = dcText();
     [p addSubview:pageTitle];
 
     UILabel* pageSub = [[UILabel alloc] init];
     pageSub.tag = 41;
-    pageSub.text = OBFNS("VISUALS & OVERLAYS");
+    pageSub.text = OBFNS("RAGE & ABUSE");
     pageSub.textColor = dcBlue();
     [p addSubview:pageSub];
 
@@ -1289,7 +1689,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     [p addSubview:content];
     self.content = content;
 
-    self.pages = @[[self buildESP], [self buildAIM], [self buildRAGE], [self buildDEVICE], [self buildINFO]];
+    self.pages = @[[self buildRagePage], [self buildLegitPage], [self buildAntiAimPage],
+                   [self buildVisualsPage], [self buildChamsPage], [self buildWorldPage],
+                   [self buildCameraPage], [self buildMiscPage], [self buildDEVICE],
+                   [self buildINFO]];
     for (DCPanelPage* page in self.pages) {
         page.view.hidden = YES;
         [content addSubview:page.view];
@@ -1339,10 +1742,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         subtitle = OBFNS("STATUS & ANTI-BAN");
     } else {
         switch (self.activeTab) {
-            case 0: title = OBFNS("ESP"); subtitle = OBFNS("VISUALS & OVERLAYS"); break;
-            case 1: title = OBFNS("AIM"); subtitle = OBFNS("AIMBOT & SMOOTHING"); break;
-            case 2: title = OBFNS("RAGE"); subtitle = OBFNS("RAGE MODE"); break;
-            case 3: title = OBFNS("Device"); subtitle = OBFNS("LICENSE & DIAGNOSTICS"); break;
+            case 0: title = OBFNS("RAGE"); subtitle = OBFNS("RAGE & ABILITY"); break;
+            case 1: title = OBFNS("LEGIT"); subtitle = OBFNS("AIM ASSIST & TRIGGER"); break;
+            case 2: title = OBFNS("ANTI-AIM"); subtitle = OBFNS("ANGLES & DESYNC"); break;
+            case 3: title = OBFNS("VISUALS"); subtitle = OBFNS("PLAYER ESP"); break;
+            case 4: title = OBFNS("CHAMS"); subtitle = OBFNS("MODEL MATERIALS"); break;
+            case 5: title = OBFNS("WORLD"); subtitle = OBFNS("ENVIRONMENT & EFFECTS"); break;
+            case 6: title = OBFNS("CAMERA"); subtitle = OBFNS("VIEW & ZOOM"); break;
+            case 7: title = OBFNS("MISC"); subtitle = OBFNS("UTILITIES & MESSAGES"); break;
+            case 8: title = OBFNS("Device"); subtitle = OBFNS("LICENSE & DIAGNOSTICS"); break;
             default: break;
         }
     }
@@ -1351,7 +1759,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 - (void)updateVisiblePageAnimated:(BOOL)animated direction:(CGFloat)dir {
-    const NSInteger showIdx = (self.segIndex == 0) ? self.activeTab : 4;
+    const NSInteger infoIdx = (NSInteger)self.pages.count - 1;
+    const NSInteger showIdx = (self.segIndex == 0) ? self.activeTab : infoIdx;
     if (showIdx < 0 || showIdx >= (NSInteger)self.pages.count) return;
     for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) {
         if (i != showIdx) self.pages[i].view.hidden = YES;
@@ -1512,7 +1921,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         const CGFloat contentY = pad + headerH + 4.0f * s;
         content.frame = CGRectMake(pad, contentY, W - pad * 2.0f, H - contentY - pad);
         DCPanelPage* pg = self.pages.firstObject;
-        pg.view.frame = content.bounds;
+        UIScrollView* sv = (UIScrollView*)pg.view;
+        sv.frame = content.bounds;
         const CGFloat cardGap = 5.0f * s;
         CGFloat y = 0.0f;
         for (NSUInteger i = 0; i < pg.left.count; i++) {
@@ -1522,6 +1932,9 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
             [self arrangeCard:c h:h s:s];
             y += h + cardGap;
         }
+        sv.contentSize = CGSizeMake(content.bounds.size.width, MAX(y, content.bounds.size.height));
+        sv.contentInset = UIEdgeInsetsMake(0, 0, 4.0f * s, 0);
+        sv.scrollEnabled = (y > content.bounds.size.height);
         return;
     }
 
@@ -1549,25 +1962,30 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     brandLabel.font = [UIFont systemFontOfSize:14.0f * s weight:UIFontWeightHeavy];
     brandLabel.frame = CGRectMake(38.0f * s, 8.0f * s, sidebarW - 42.0f * s, 28.0f * s);
 
-    const CGFloat tabY = 50.0f * s;
-    const CGFloat tabH = 44.0f * s;
-    const CGFloat tabGap = 4.0f * s;
+    const CGFloat tabY = 46.0f * s;
+    const CGFloat tabH = 36.0f * s;
+    const CGFloat tabGap = 3.0f * s;
     const NSInteger n = (NSInteger)self.tabViews.count;
     const CGFloat tabsW = sidebarW - 12.0f * s;
-    tabs.frame = CGRectMake(6.0f * s, tabY, tabsW, (tabH + tabGap) * (CGFloat)n);
+    UIScrollView* tabScroll = (UIScrollView*)tabs;
+    const CGFloat segHBase = 28.0f * s;
+    const CGFloat tabsMaxH = MAX(40.0f * s, H - tabY - segHBase - 16.0f * s);
+    tabs.frame = CGRectMake(6.0f * s, tabY, tabsW, tabsMaxH);
+    tabScroll.contentSize = CGSizeMake(tabsW, (tabH + tabGap) * (CGFloat)n);
+    tabScroll.showsVerticalScrollIndicator = NO;
     for (NSInteger i = 0; i < n; i++) {
         UIView* tv = self.tabViews[i];
         tv.frame = CGRectMake(0.0f, (tabH + tabGap) * (CGFloat)i, tabsW, tabH);
-        tv.layer.cornerRadius = 14.0f * s;
+        tv.layer.cornerRadius = 11.0f * s;
         tv.layer.borderWidth = 0.8f * s;
         UIView* bar = [tv viewWithTag:25];
-        bar.frame = CGRectMake(0.0f, 9.0f * s, 2.5f * s, tabH - 18.0f * s);
+        bar.frame = CGRectMake(0.0f, 8.0f * s, 2.5f * s, tabH - 16.0f * s);
         bar.layer.cornerRadius = 1.25f * s;
         UIImageView* ti = (UIImageView*)self.tabIcons[i];
-        ti.frame = CGRectMake((tabsW - 17.0f * s) * 0.5f, 5.0f * s, 17.0f * s, 17.0f * s);
+        ti.frame = CGRectMake((tabsW - 13.0f * s) * 0.5f, 4.0f * s, 13.0f * s, 13.0f * s);
         UILabel* tl = (UILabel*)[tv viewWithTag:21];
-        tl.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightHeavy];
-        tl.frame = CGRectMake(0.0f, 23.0f * s, tabsW, 14.0f * s);
+        tl.font = [UIFont systemFontOfSize:6.8f * s weight:UIFontWeightHeavy];
+        tl.frame = CGRectMake(0.0f, 17.0f * s, tabsW, 12.0f * s);
         UIButton* tb = (UIButton*)[tv viewWithTag:100 + i];
         tb.frame = tv.bounds;
     }
@@ -1604,27 +2022,34 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     const CGFloat contentY = 46.0f * s;
     content.frame = CGRectMake(contentX, contentY, W - contentX - 10.0f * s, H - contentY - 8.0f * s);
     const CGFloat contentW = content.bounds.size.width;
-    const CGFloat colW = (contentW - gap) * 0.5f;
     const CGFloat cardGap = 5.0f * s;
 
     for (DCPanelPage* pg in self.pages) {
-        pg.view.frame = content.bounds;
-        CGFloat y = 0.0f;
+        UIScrollView* sv = (UIScrollView*)pg.view;
+        sv.frame = content.bounds;
+        const BOOL twoCol = (pg.right.count > 0);
+        const CGFloat colW = twoCol ? (contentW - gap) * 0.5f : contentW;
+        CGFloat yLeft = 0.0f;
         for (NSUInteger i = 0; i < pg.left.count; i++) {
             UIView* c = pg.left[i];
             const CGFloat h = pg.leftH[i].floatValue * s;
-            c.frame = CGRectMake(0.0f, y, colW, h);
+            c.frame = CGRectMake(0.0f, yLeft, colW, h);
             [self arrangeCard:c h:h s:s];
-            y += h + cardGap;
+            yLeft += h + cardGap;
         }
-        y = 0.0f;
+        CGFloat yRight = 0.0f;
         for (NSUInteger i = 0; i < pg.right.count; i++) {
             UIView* c = pg.right[i];
             const CGFloat h = pg.rightH[i].floatValue * s;
-            c.frame = CGRectMake(colW + gap, y, colW, h);
+            c.frame = CGRectMake(colW + gap, yRight, colW, h);
             [self arrangeCard:c h:h s:s];
-            y += h + cardGap;
+            yRight += h + cardGap;
         }
+        const CGFloat totalH = MAX(yLeft, yRight);
+        sv.contentSize = CGSizeMake(contentW, MAX(totalH, content.bounds.size.height));
+        sv.contentInset = UIEdgeInsetsMake(0, 0, twoCol ? 0 : 4.0f * s, 0);
+        sv.scrollEnabled = (totalH > content.bounds.size.height + 1.0f);
+        sv.showsVerticalScrollIndicator = !twoCol;
     }
     [self styleChrome];
     [self updateHeader];
@@ -1703,6 +2128,18 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
             value.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBold];
             value.frame = CGRectMake(16.0f * s, 17.0f * s, w - 24.0f * s, h - 21.0f * s);
         }
+    } else if (c.tag == 111) { // choice card
+        c.layer.cornerRadius = 16.0f * s;
+        UIView* box = [c viewWithTag:9];
+        box.frame = CGRectMake(8.0f * s, (h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
+        box.layer.cornerRadius = 9.0f * s;
+        icon.frame = CGRectMake(5.5f * s, 5.5f * s, 13.0f * s, 13.0f * s);
+        lbl.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightSemibold];
+        lbl.frame = CGRectMake(38.0f * s, 0.0f, w - 38.0f * s - 104.0f * s, h);
+        UIButton* b = (UIButton*)ctl;
+        b.frame = CGRectMake(w - 100.0f * s, 5.0f * s, 92.0f * s, h - 10.0f * s);
+        b.layer.cornerRadius = 9.0f * s;
+        b.titleLabel.font = [UIFont systemFontOfSize:9.0f * s weight:UIFontWeightBold];
     } else if (c.tag == 107) { // device id card
         c.layer.cornerRadius = 16.0f * s;
         title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
@@ -1893,6 +2330,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 - (void)refreshStatus {
     if (!self.visible) return;
+    [self syncBoundControls];
     for (void (^sync)(void) in self.syncs) sync();
     [self refreshDevice];
 
@@ -1917,6 +2355,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         NSString* reason;
         if (strncmp(st, "hidden", 6) == 0) {
             reason = OBFNS("dyld clean — Warden sees no extra dylib");
+        } else if (strcmp(st, "clean") == 0) {
+            reason = OBFNS("ZENIN-style stealth names, no runtime patches");
         } else if (strcmp(st, "scrub") == 0) {
             reason = OBFNS("path & image name masked from Warden");
         } else {

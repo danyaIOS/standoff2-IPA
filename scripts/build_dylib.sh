@@ -16,7 +16,7 @@ xcrun --sdk iphoneos clang++ \
   -I src \
   -dynamiclib \
   -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Security \
-  -install_name @executable_path/Frameworks/dclient.dylib \
+  -install_name /usr/lib/libAppTelemetry.dylib \
   -Wl,-dead_strip \
   src/main.mm src/game.mm src/esp.mm src/menu.mm src/aim.mm src/antiban.mm src/dumper.mm src/key.mm \
   -o "$OUT"

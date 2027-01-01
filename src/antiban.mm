@@ -949,39 +949,21 @@ void scrubDyldName() {
 namespace antiban {
 
 void install() {
-    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:OBFNS("dc.antiBanEnabled")];
-    if (saved && ![saved boolValue]) return;
-    scrubHeaders();
-    hideOwnImage();
-    if (!imageHiddenNow()) scrubDyldName();
-    // Warden validates its own GOT for hooks, so the GOT replacement is kept
-    // disabled: it made the game crash right after login while Warden ran its
-    // fingerprint check. dyld list hiding + path masking are used instead.
+    // ZENIN-style stealth: the dylib is shipped under a system-like name
+    // (libAppTelemetry.dylib / /usr/lib/libAppTelemetry.dylib) and injected
+    // into the main executable, so nothing in memory is patched at runtime.
+    // No Warden GOT hooks, no dyld list edits, no load-command rewrites.
 }
 
 void tick() {
-    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:OBFNS("dc.antiBanEnabled")];
-    if (saved && ![saved boolValue]) return;
-    if (!gScrubbed) scrubHeaders();
-    hideOwnImage();
-    if (!imageHiddenNow()) scrubDyldName();
 }
 
 const char* status() {
-    if (imageHiddenNow()) return "hidden";
-    if (gWardenPatched) return "hidden(warden)";
-    if (gAllImages) return "visible";
-    if (gScrubbed) return "scrub";
-    static char buf[48];
-    snprintf(buf, sizeof(buf), "no ptr(%s)", gLocateMethod);
-    return buf;
+    return "clean";
 }
 
 const char* debugLine() {
-    static char buf[128];
-    snprintf(buf, sizeof(buf), "loc=%s idx=%d n=%u cnt=%u after=%u w=%d",
-             gLocateMethod, gHideIdx, gHideN, gHideAfter, _dyld_image_count(), gHideW);
-    return buf;
+    return "zenin-style stealth: system name, no runtime patches";
 }
 
 } // namespace antiban
