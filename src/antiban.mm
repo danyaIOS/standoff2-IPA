@@ -654,6 +654,11 @@ void locateDyldInfo() {
     }
 }
 
+int gHideIdx = -1;
+uint32_t gHideN = 0;
+uint32_t gHideAfter = 0;
+int gHideW = -1;
+
 void hideOwnImage() {
     if (!gSelfHeader) {
         Dl_info info;
@@ -662,18 +667,41 @@ void hideOwnImage() {
     }
     if (!gAllImages) locateDyldInfo();
     if (!gAllImages) return;
+
+    const uint32_t n = _dyld_image_count();
+    if (n == 0) return;
+    uint32_t idx = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < n; i++) {
+        if ((uintptr_t)_dyld_get_image_header(i) == gSelfHeader) { idx = i; break; }
+    }
+    if (idx == 0xFFFFFFFFu) return; // already hidden
+
     gInfoArray = const_cast<struct dyld_image_info*>(gAllImages->infoArray);
     gInfoCount = &gAllImages->infoArrayCount;
     if (!gInfoArray || !gInfoCount) return;
-    const uint32_t n = *gInfoCount;
-    if (n == 0) return;
-    for (uint32_t i = 0; i < n; i++) {
-        if ((uintptr_t)gInfoArray[i].imageLoadAddress != gSelfHeader) continue;
-        makeWritable(gInfoArray, (size_t)n * sizeof(struct dyld_image_info));
-        for (uint32_t j = i + 1; j < n; j++) gInfoArray[j - 1] = gInfoArray[j];
-        makeWritable(gInfoCount, sizeof(uint32_t));
-        *gInfoCount = n - 1;
-        break;
+    const uint32_t an = *gInfoCount;
+    gHideIdx = (int)idx;
+    gHideN = n;
+    gHideAfter = an;
+    if (an == 0) return;
+
+    // Prefer the index reported by dyld itself; fall back to a scan of the
+    // info array (header or dclient path) when it is shorter.
+    uint32_t use = idx;
+    if (use >= an) {
+        use = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < an; i++) {
+            if ((uintptr_t)gInfoArray[i].imageLoadAddress == gSelfHeader) { use = i; break; }
+            const char* nm = gInfoArray[i].imageFilePath;
+            if (nm && strstr(nm, "dclient")) { use = i; break; }
+        }
+        if (use == 0xFFFFFFFFu) return;
+    }
+    gHideW = makeWritable(gInfoArray, (size_t)an * sizeof(struct dyld_image_info)) ? 1 : 0;
+    if (!gHideW) return;
+    for (uint32_t j = use + 1; j < an; j++) gInfoArray[j - 1] = gInfoArray[j];
+    if (makeWritable(gInfoCount, sizeof(uint32_t))) {
+        *gInfoCount = an - 1;
     }
 }
 
@@ -921,6 +949,8 @@ void scrubDyldName() {
 namespace antiban {
 
 void install() {
+    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:OBFNS("dc.antiBanEnabled")];
+    if (saved && ![saved boolValue]) return;
     scrubHeaders();
     hideOwnImage();
     if (!imageHiddenNow()) scrubDyldName();
@@ -930,6 +960,8 @@ void install() {
 }
 
 void tick() {
+    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:OBFNS("dc.antiBanEnabled")];
+    if (saved && ![saved boolValue]) return;
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
     if (!imageHiddenNow()) scrubDyldName();
@@ -942,6 +974,13 @@ const char* status() {
     if (gScrubbed) return "scrub";
     static char buf[48];
     snprintf(buf, sizeof(buf), "no ptr(%s)", gLocateMethod);
+    return buf;
+}
+
+const char* debugLine() {
+    static char buf[128];
+    snprintf(buf, sizeof(buf), "loc=%s idx=%d n=%u cnt=%u after=%u w=%d",
+             gLocateMethod, gHideIdx, gHideN, gHideAfter, _dyld_image_count(), gHideW);
     return buf;
 }
 

@@ -847,10 +847,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIView* ab = [self valueCard:OBFNS("Anti-Ban diagnostics") value:OBFNS("...")];
     self.antiBanLabel = (UILabel*)[ab viewWithTag:6];
-    self.antiBanLabel.numberOfLines = 3;
+    self.antiBanLabel.numberOfLines = 4;
     self.antiBanLabel.lineBreakMode = NSLineBreakByWordWrapping;
     self.antiBanLabel.adjustsFontSizeToFitWidth = NO;
-    [self addCard:ab to:pg right:NO h:72.0f];
+    [self addCard:ab to:pg right:NO h:88.0f];
 
     [self addCard:[self sectionCard:OBFNS("About")] to:pg right:YES h:16.0f];
     [self addCard:[self infoCard:OBFNS("dclient · Standoff 2 1.2.0\n\nMenu: double tap with three fingers\nClose: X in the header\nMove: drag the header anywhere")]
@@ -1922,8 +1922,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         } else {
             reason = OBFNS("Warden may see the dclient dylib");
         }
-        self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%@",
-                                  st, imgs, reason];
+        self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%@\n%s",
+                                  st, imgs, reason, strncmp(st, "hidden", 6) == 0 ? "" : antiban::debugLine()];
     }
     // Battery
     UIDevice* dev = [UIDevice currentDevice];
@@ -2026,7 +2026,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)onFovCircle:(UISwitch*)s  { gCfg.showFov = s.isOn; }
 - (void)onDistText:(UISwitch*)s   { gCfg.espDistance = s.isOn; }
 - (void)onNoRecoil:(UISwitch*)s   { gCfg.noRecoil = s.isOn; }
-- (void)onAntiBan:(UISwitch*)s    { gCfg.antiBan = s.isOn; }
+- (void)onAntiBan:(UISwitch*)s    {
+    gCfg.antiBan = s.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:s.isOn forKey:OBFNS("dc.antiBanEnabled")];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
 
 - (void)onDistance:(UISlider*)s {
     gCfg.espDistanceLimit = roundf(s.value);

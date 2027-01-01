@@ -112,7 +112,7 @@ namespace game {
 }
 
 namespace aim      { void tick(float dt); }
-namespace antiban  { void install(); void tick(); const char* status(); }
+namespace antiban  { void install(); void tick(); const char* status(); const char* debugLine(); }
 namespace key {
     void        init();                       // load/validate stored key (main thread)
     void        tick();                       // re-check expiry (called from the frame ticker)
