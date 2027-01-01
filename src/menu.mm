@@ -1597,7 +1597,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     close.layer.cornerRadius = 15.0f * s;
     close.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.06f];
     close.layer.borderWidth = 0.7f;
-    close.layer.borderColor = [dcBlue() colorWithAlphaComponent(0.28f)].CGColor;
+    close.layer.borderColor = [dcBlue() colorWithAlphaComponent:0.28f].CGColor;
 
     handle.frame = CGRectMake(0.0f, 0.0f, W - 46.0f * s, 45.0f * s);
 
