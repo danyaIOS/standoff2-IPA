@@ -2682,6 +2682,7 @@ void hideLock() {
 void openFromTripleTap() {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gMenuView) {
+            esp::ensureOverlay();
             UIView* root = esp::rootView();
             if (!root) return;
             gMenuView = [[DCGlassPanelView alloc] initWithFrame:root.bounds

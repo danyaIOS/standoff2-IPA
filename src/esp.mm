@@ -457,6 +457,17 @@ static void dc_attachTouchMonitors(void) {
     gTouchWindow = gw;
 }
 
+// True when the overlay has something to paint. With every feature switched
+// off the overlay is left untouched and no repaint is scheduled.
+static bool dc_wantsDraw(void) {
+    if (!gCfg.esp && !gCfg.espBox && !gCfg.espCorners && !gCfg.espSkeleton &&
+        !gCfg.espHealth && !gCfg.espArmor && !gCfg.espName && !gCfg.espWeapon &&
+        !gCfg.espDistance && !gCfg.espHeadDot && !gCfg.espSnapline &&
+        !gCfg.showFov && !gCfg.targetMarker && !gCfg.nightMode &&
+        fabsf(gCfg.worldBrightness - 1.0f) <= 0.01f) return false;
+    return key::active();
+}
+
 @interface DCFrameTicker : NSObject
 @end
 
@@ -469,19 +480,17 @@ static void dc_attachTouchMonitors(void) {
     if (dt > 0.1f) dt = 0.1f;
     gLast = now;
 
-    static unsigned frame = 0;
-    frame++;
-    if ((frame % 15u) == 0u) {
-        dc_attachTouchMonitors();
-        antiban::tick();
-    }
-    if ((frame % 30u) == 0u) {
-        key::tick();
-    }
-
+    // Touch monitors, the dyld list recheck and the license expiry run from the
+    // low-frequency idle timer started in esp::install().
     game::tick();
     aim::tick(dt);
-    [gESP setNeedsDisplay];
+
+    // A full-screen transparent repaint every frame costs CPU and memory that
+    // the game needs while it loads, so only repaint while something is drawn.
+    static bool wasDrawing = false;
+    const bool draw = dc_wantsDraw();
+    if (draw || wasDrawing) [gESP setNeedsDisplay];
+    wasDrawing = draw;
 }
 
 @end
@@ -560,27 +569,45 @@ static void dc_createOverlay(void) {
 
 namespace esp {
 
+namespace {
+
+// Low-frequency housekeeping: keeps the menu gesture attached to whatever
+// window the game shows, re-checks the license and dyld's image list. It never
+// calls into the game, so it is safe to run while the game starts up.
+void dc_idleTick(void) {
+    dc_attachTouchMonitors();
+    antiban::tick();
+    key::tick();
+}
+
+} // namespace
+
 void install() {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // The overlay window is created lazily (first menu open, or as soon as
+        // something is switched on): while the game starts and logs in the
+        // dylib adds no window, no render loop and no il2cpp calls.
         NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification* note) {
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{ dc_attachTouchMonitors(); });
                     }];
-        [nc addObserverForName:UIApplicationDidFinishLaunchingNotification
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification* note) {
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
-                    }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ dc_createOverlay(); });
+        static NSTimer* idle = nil;
+        if (!idle) {
+            idle = [NSTimer timerWithTimeInterval:0.5
+                                          repeats:YES
+                                            block:^(NSTimer* t) { dc_idleTick(); }];
+            [[NSRunLoop mainRunLoop] addTimer:idle forMode:NSRunLoopCommonModes];
+        }
     });
+}
+
+void ensureOverlay() {
+    if (!gWindow) dc_createOverlay();
 }
 
 UIView* rootView() {

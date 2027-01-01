@@ -200,3 +200,7 @@ jobs:
           echo "- IPA: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dclient_Standoff2_1.2.0.ipa" >> "$GITHUB_STEP_SUMMARY"
           echo "- dylib: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/dclient.dylib" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice::Release published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+
+      - name: Injection report
+        if: steps.ipa.outputs.have == 'true'
+        run: cat out/inject_report.txt || true

@@ -1555,6 +1555,10 @@ bool anyFeatureEnabled() {
 
 void tick() {
     gEntities.clear();
+    // Nothing switched on and the menu closed: the game is not touched at all
+    // (no il2cpp calls, no managed allocations, no metadata lookups), so the
+    // dylib stays completely quiet while the game starts and logs in.
+    if (!anyFeatureEnabled() && !menu::isOpen()) return;
     if (!R.resolved) resolveLocked();
     // With everything switched off the game is not touched at all: no managed
     // calls, no allocations, nothing for the anti-cheat to notice.

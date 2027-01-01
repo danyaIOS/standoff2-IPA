@@ -19,7 +19,9 @@ static void dc_init(void) {
 
             gCfg.antiBan = true;
 
-            // ZENIN-style stealth: nothing is patched at runtime.
+            // Stealth: the library is shipped under a system-looking name and
+            // its own entry is taken out of dyld's image list (see antiban.mm).
+            // No game code, GOT slot or hook is patched.
             antiban::install();
 
             // Device-bound key: load the stored license so the overlay knows at
@@ -28,8 +30,10 @@ static void dc_init(void) {
 
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
+                // Only the (lazy) overlay and the gesture are set up here; the
+                // game's IL2CPP metadata is not touched until the menu is
+                // opened or a feature is switched on.
                 esp::install();
-                game::resolve();
             });
         }
     });

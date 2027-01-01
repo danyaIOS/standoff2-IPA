@@ -276,6 +276,7 @@ namespace menu {
 namespace dump     { std::string collect(); }
 namespace esp {
     void   install();
+    void   ensureOverlay();
     UIView* rootView();
     UIWindow* window();
     UIWindow* gameWindow();

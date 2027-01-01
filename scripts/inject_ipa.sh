@@ -129,6 +129,36 @@ codesign --force --sign - --deep --preserve-metadata=entitlements,identifier,fla
   || codesign --force --sign - --deep "$APP" >/dev/null 2>&1 \
   || echo "WARNING: codesign --deep returned an error (sideload re-sign will fix it)"
 
+echo "==> Verification"
+[ -f "$DYLIB_OUT" ] || { echo "ERROR: injected dylib missing: $DYLIB_OUT" >&2; exit 1; }
+MAIN_LIBS="$(otool -L "$MAIN_BIN" 2>/dev/null || true)"
+UF_LIBS=""
+if [ -f "$UF_BIN" ]; then UF_LIBS="$(otool -L "$UF_BIN" 2>/dev/null || true)"; fi
+REFS=0
+if printf '%s\n' "$MAIN_LIBS" | grep -q "libAppTelemetry.dylib"; then REFS=$((REFS + 1)); fi
+if printf '%s\n' "$UF_LIBS" | grep -q "libAppTelemetry.dylib"; then REFS=$((REFS + 1)); fi
+{
+    echo "== injection report =="
+    echo "app: $(basename "$APP")   exec: $(basename "$MAIN_BIN")"
+    echo "-- main executable:"
+    printf '%s\n' "$MAIN_LIBS" | grep -E "libAppTelemetry|dclient" || echo "   (no dclient reference)"
+    echo "-- UnityFramework:"
+    if [ -n "$UF_LIBS" ]; then
+        printf '%s\n' "$UF_LIBS" | grep -E "libAppTelemetry|dclient" || echo "   (no dclient reference)"
+    else
+        echo "   (not present)"
+    fi
+    echo "-- loose dylibs in Frameworks:"
+    ls -1 "$FRAMEWORKS" 2>/dev/null | grep -E "\.dylib$" || echo "   (none)"
+    echo "load commands pointing at libAppTelemetry.dylib: $REFS"
+    echo "-- signature:"
+    codesign --verify --deep --strict "$APP" 2>&1 | head -n 6 || true
+} > "$OUT_DIR/inject_report.txt" 2>&1
+if [ "$REFS" -ne 1 ]; then
+    echo "::warning::expected exactly one libAppTelemetry.dylib load command, found $REFS"
+fi
+echo "    load commands: $REFS (report: inject_report.txt)"
+
 echo "==> Repackaging $OUT_ABS"
 rm -f "$OUT_ABS"
 ( cd "$WORK/x" && zip -qry -9 "$OUT_ABS" Payload )
