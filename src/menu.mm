@@ -604,7 +604,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.tag = 3;
     b.backgroundColor = [UIColor colorWithRed:0.20f green:0.32f blue:0.62f alpha:0.95f];
-    b.layer.cornerRadius: 9.0f;
+    b.layer.cornerRadius = 9.0f;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 0.8f;
     b.layer.borderColor = [dcBlue() colorWithAlphaComponent:0.55f].CGColor;
