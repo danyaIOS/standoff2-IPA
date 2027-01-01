@@ -920,6 +920,8 @@ void sortComponentsByPreference(std::vector<void*>& comps) {
     });
 }
 
+void collectChamsMaterials(PlayerRecord& rec, void* host);
+
 bool rebuildRecord(PlayerRecord& rec, void* host, void* player, double now) {
     rec.host = host;
     rec.player = player;

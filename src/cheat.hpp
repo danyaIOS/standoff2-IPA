@@ -66,7 +66,7 @@ struct CheatConfig {
     int   targetPriority = 0;      // 0 crosshair, 1 distance, 2 health
     int   hitboxPriority = 0;      // 0 head, 1 chest, 2 nearest
     int   smoothingMode = 0;       // 0 exponential, 1 linear
-    int   weaponProfile = 0;       // 0 global, 1..28 weapon profiles
+    float weaponProfile = 0.0f;    // 0 global, 1..28 weapon profiles
     int   weaponCategory = 0;
     bool  targetLock    = false;
     bool  targetMarker  = false;
