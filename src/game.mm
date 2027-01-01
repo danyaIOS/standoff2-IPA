@@ -61,6 +61,7 @@ struct PlayerRecord {
     void* boneTr[BoneId::kBoneCount] = {};
     int boneScore[BoneId::kBoneCount] = {};
     int nBonesFound = 0;
+    int bonesTries = 0;
     PlayerRecord() {
         for (int i = 0; i < kPropCount; i++) { bindObj[i] = -1; bindClass[i] = -1; }
     }
@@ -823,12 +824,12 @@ void updateSummary(const PlayerRecord* rec) {
                                 (R.miFindByType2 ? "FindObjectsByType" :
                                  (R.miFindByType3 ? "FindObjectsByType3" : "-"));
         snprintf(buf, sizeof(buf),
-                 "player=%s comp=%d find=%s — enable ESP / AIM to scan players",
-                 className(R.kPlayer), R.playerIsComponent ? 1 : 0, findLabel);
+                 "player=%s (%s) · %s\nEnable ESP or AIM to scan players",
+                 className(R.kPlayer), R.playerIsComponent ? "component" : "object", findLabel);
     } else {
         snprintf(buf, sizeof(buf),
-                 "player=%s comps=%d objs=%d bones=%d hp=%d team=%d dead=%d local=%d",
-                 className(R.kPlayer), rec->nComps, (int)rec->objs.size(), rec->nBonesFound,
+                 "player=%s · objs=%d · bones=%d\nhp=%d team=%d dead=%d local=%d",
+                 className(R.kPlayer), (int)rec->objs.size(), rec->nBonesFound,
                  rec->bindObj[kPropHealth] >= 0 ? 1 : 0,
                  rec->bindObj[kPropTeam] >= 0 ? 1 : 0,
                  (rec->bindObj[kPropDead] >= 0 || rec->bindObj[kPropAlive] >= 0) ? 1 : 0,
@@ -933,8 +934,12 @@ bool rebuildRecord(PlayerRecord& rec, void* host, void* player, double now) {
         }
     }
 
-    // Bone transforms (cached; rescanned only until the head bone is found).
-    if (rec.transform && (rec.nBonesFound == 0 || rec.boneTr[BoneId::kBoneHead] == nullptr)) {
+    // Bone transforms (cached; rescanned only a few times until the head bone
+    // is found so scanning never causes a hitch during play).
+    if (rec.transform &&
+        (rec.nBonesFound == 0 || rec.boneTr[BoneId::kBoneHead] == nullptr) &&
+        rec.bonesTries < 3) {
+        rec.bonesTries++;
         rec.bonesScanAt = now;
         int saved[BoneId::kBoneCount];
         void* savedTr[BoneId::kBoneCount];

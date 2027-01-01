@@ -82,7 +82,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = [UIColor clearColor];
-        self.layer.cornerRadius = 12.0f;
+        self.layer.cornerRadius = 16.0f;
         self.layer.cornerCurve = kCACornerCurveContinuous;
         self.layer.borderWidth = 0.8f;
         self.layer.borderColor = dcBorder().CGColor;
@@ -843,17 +843,18 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     DCPanelPage* pg = [[DCPanelPage alloc] init];
 
     [self addCard:[self sectionCard:OBFNS("Status")] to:pg right:NO h:16.0f];
-    [self addCard:[self statusCard] to:pg right:NO h:110.0f];
+    [self addCard:[self statusCard] to:pg right:NO h:126.0f];
 
     UIView* ab = [self valueCard:OBFNS("Anti-Ban diagnostics") value:OBFNS("...")];
     self.antiBanLabel = (UILabel*)[ab viewWithTag:6];
-    self.antiBanLabel.numberOfLines = 2;
-    self.antiBanLabel.minimumScaleFactor = 0.5f;
-    [self addCard:ab to:pg right:NO h:58.0f];
+    self.antiBanLabel.numberOfLines = 3;
+    self.antiBanLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    self.antiBanLabel.adjustsFontSizeToFitWidth = NO;
+    [self addCard:ab to:pg right:NO h:72.0f];
 
     [self addCard:[self sectionCard:OBFNS("About")] to:pg right:YES h:16.0f];
     [self addCard:[self infoCard:OBFNS("dclient · Standoff 2 1.2.0\n\nMenu: double tap with three fingers\nClose: X in the header\nMove: drag the header anywhere")]
-                to:pg right:YES h:110.0f];
+                to:pg right:YES h:114.0f];
 
     return pg;
 }
@@ -933,7 +934,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)buildPanel {
     UIView* p = [[UIView alloc] init];
     p.backgroundColor = [UIColor clearColor];
-    p.layer.cornerRadius = 24.0f;
+    p.layer.cornerRadius = 32.0f;
     p.layer.cornerCurve = kCACornerCurveContinuous;
     p.layer.borderWidth = 0.9f;
     p.layer.borderColor = [dcBlue() colorWithAlphaComponent:0.32f].CGColor;
@@ -1360,11 +1361,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     if (animated) {
         nv.alpha = 0.0f;
         if (dir == 0.0f) dir = 1.0f;
-        nv.transform = CGAffineTransformMakeTranslation(14.0f * dir, 0.0f);
-        [UIView animateWithDuration:0.22
+        nv.transform = CGAffineTransformMakeTranslation(18.0f * dir, 0.0f);
+        [UIView animateWithDuration:0.32
                               delay:0.0
-                            options:UIViewAnimationOptionCurveEaseOut |
-                                    UIViewAnimationOptionBeginFromCurrentState
+             usingSpringWithDamping:0.88
+              initialSpringVelocity:0.25
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
                          animations:^{
                              nv.alpha = 1.0f;
                              nv.transform = CGAffineTransformIdentity;
@@ -1466,7 +1469,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     const CGFloat headerH = (self.locked ? 34.0f : 40.0f) * s;
     const CGFloat tabsH = 30.0f * s;
     const CGFloat gap = 8.0f * s;
-    const CGFloat corner = 22.0f * s;
+    const CGFloat corner = 32.0f * s;
 
     self.panel.layer.cornerRadius = corner;
 
@@ -1537,7 +1540,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
     UIView* brandMark = [sidebar viewWithTag:44];
     brandMark.frame = CGRectMake(10.0f * s, 10.0f * s, 24.0f * s, 24.0f * s);
-    brandMark.layer.cornerRadius = 7.0f * s;
+    brandMark.layer.cornerRadius = 9.0f * s;
     UILabel* brandMarkText = (UILabel*)[brandMark viewWithTag:45];
     brandMarkText.font = [UIFont systemFontOfSize:15.0f * s weight:UIFontWeightBlack];
     brandMarkText.frame = brandMark.bounds;
@@ -1555,7 +1558,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     for (NSInteger i = 0; i < n; i++) {
         UIView* tv = self.tabViews[i];
         tv.frame = CGRectMake(0.0f, (tabH + tabGap) * (CGFloat)i, tabsW, tabH);
-        tv.layer.cornerRadius = 11.0f * s;
+        tv.layer.cornerRadius = 14.0f * s;
         tv.layer.borderWidth = 0.8f * s;
         UIView* bar = [tv viewWithTag:25];
         bar.frame = CGRectMake(0.0f, 9.0f * s, 2.5f * s, tabH - 18.0f * s);
@@ -1572,12 +1575,12 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIView* seg = self.segControl;
     const CGFloat segH = 28.0f * s;
     seg.frame = CGRectMake(6.0f * s, H - segH - 10.0f * s, sidebarW - 12.0f * s, segH);
-    seg.layer.cornerRadius = 9.0f * s;
+    seg.layer.cornerRadius = 12.0f * s;
     const CGFloat segW = (seg.bounds.size.width - 4.0f * s) * 0.5f;
     for (NSInteger i = 0; i < 2; i++) {
         UIButton* sb = (UIButton*)[seg viewWithTag:300 + i];
         sb.frame = CGRectMake(2.0f * s + i * segW, 2.0f * s, segW, segH - 4.0f * s);
-        sb.layer.cornerRadius = 7.0f * s;
+        sb.layer.cornerRadius = 9.0f * s;
         sb.titleLabel.font = [UIFont systemFontOfSize:8.5f * s weight:UIFontWeightHeavy];
     }
 
@@ -1590,13 +1593,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     pageSub.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
     pageSub.frame = CGRectMake(contentX + 5.0f * s, 30.0f * s, W - contentX - 50.0f * s, 11.0f * s);
 
-    close.frame = CGRectMake(W - 12.0f * s - 26.0f * s, 9.0f * s, 26.0f * s, 26.0f * s);
-    close.layer.cornerRadius = 13.0f * s;
+    close.frame = CGRectMake(W - 12.0f * s - 28.0f * s, 8.0f * s, 28.0f * s, 28.0f * s);
+    close.layer.cornerRadius = 15.0f * s;
     close.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.06f];
     close.layer.borderWidth = 0.7f;
-    close.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.14f].CGColor;
+    close.layer.borderColor = [dcBlue() colorWithAlphaComponent(0.28f)].CGColor;
 
-    handle.frame = CGRectMake(0.0f, 0.0f, W - 38.0f * s, 45.0f * s);
+    handle.frame = CGRectMake(0.0f, 0.0f, W - 46.0f * s, 45.0f * s);
 
     const CGFloat contentY = 46.0f * s;
     content.frame = CGRectMake(contentX, contentY, W - contentX - 10.0f * s, H - contentY - 8.0f * s);
@@ -1639,10 +1642,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UILabel* info = (UILabel*)[c viewWithTag:8];
 
     if (c.tag == 101) { // switch
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         UIView* box = [c viewWithTag:9];
         box.frame = CGRectMake(8.0f * s, (h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s);
-        box.layer.cornerRadius = 7.0f * s;
+        box.layer.cornerRadius = 9.0f * s;
         icon.frame = CGRectMake(5.5f * s, 5.5f * s, 13.0f * s, 13.0f * s);
         lbl.font = [UIFont systemFontOfSize:11.0f * s weight:UIFontWeightSemibold];
         lbl.frame = CGRectMake(38.0f * s, 0.0f, w - 38.0f * s - 54.0f * s, h);
@@ -1650,7 +1653,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         ctl.transform = CGAffineTransformMakeScale(f, f);
         ctl.center = CGPointMake(w - 9.0f * s - 51.0f * f * 0.5f, h * 0.5f);
     } else if (c.tag == 102) { // slider
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         lbl.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightSemibold];
         lbl.frame = CGRectMake(11.0f * s, 4.0f * s, w - 22.0f * s - 58.0f * s, 16.0f * s);
         val.font = [UIFont monospacedDigitSystemFontOfSize:10.0f * s weight:UIFontWeightBold];
@@ -1663,7 +1666,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         title.font = [UIFont systemFontOfSize:9.5f * s weight:UIFontWeightHeavy];
         title.frame = CGRectMake(11.0f * s, 0.0f, w - 13.0f * s, h);
     } else if (c.tag == 103) { // status
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         UILabel* st = (UILabel*)[c viewWithTag:6];
         UILabel* m = (UILabel*)[c viewWithTag:7];
         title.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightHeavy];
@@ -1674,29 +1677,34 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         m.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightMedium];
         m.frame = CGRectMake(10.0f * s, 37.0f * s, w - 20.0f * s, MAX(20.0f * s, h - 42.0f * s));
     } else if (c.tag == 104) { // action button
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         UIButton* b = (UIButton*)ctl;
         b.titleLabel.font = [UIFont systemFontOfSize:10.0f * s weight:UIFontWeightBold];
-        b.layer.cornerRadius = 9.0f * s;
+        b.layer.cornerRadius = 11.0f * s;
         b.frame = CGRectMake(5.0f * s, 4.0f * s, w - 10.0f * s, h - 8.0f * s);
     } else if (c.tag == 105) { // info text
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         UIView* bar = [c viewWithTag:9];
         bar.frame = CGRectMake(8.0f * s, 8.0f * s, 2.5f * s, MAX(8.0f * s, h - 16.0f * s));
         bar.layer.cornerRadius = 1.25f * s;
         info.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightMedium];
         info.frame = CGRectMake(16.0f * s, 8.0f * s, w - 26.0f * s, h - 16.0f * s);
     } else if (c.tag == 106) { // value card
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         UIView* bar = [c viewWithTag:9];
         bar.frame = CGRectMake(8.0f * s, 7.0f * s, 2.5f * s, MAX(8.0f * s, h - 14.0f * s));
         bar.layer.cornerRadius = 1.25f * s;
         title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
         title.frame = CGRectMake(16.0f * s, 5.0f * s, w - 24.0f * s, 11.0f * s);
-        value.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBold];
-        value.frame = CGRectMake(16.0f * s, 17.0f * s, w - 24.0f * s, h - 21.0f * s);
+        if (value.numberOfLines > 1) {
+            value.font = [UIFont systemFontOfSize:8.5f * s weight:UIFontWeightSemibold];
+            value.frame = CGRectMake(16.0f * s, 17.0f * s, w - 24.0f * s, h - 21.0f * s);
+        } else {
+            value.font = [UIFont systemFontOfSize:10.5f * s weight:UIFontWeightBold];
+            value.frame = CGRectMake(16.0f * s, 17.0f * s, w - 24.0f * s, h - 21.0f * s);
+        }
     } else if (c.tag == 107) { // device id card
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
         title.frame = CGRectMake(10.0f * s, 5.0f * s, w - 20.0f * s, 11.0f * s);
         value.font = [UIFont monospacedDigitSystemFontOfSize:8.5f * s weight:UIFontWeightSemibold];
@@ -1706,7 +1714,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
             btn7.titleLabel.font = [UIFont systemFontOfSize:8.0f * s weight:UIFontWeightBold];
         }
     } else if (c.tag == 108) { // input card
-        c.layer.cornerRadius = 12.0f * s;
+        c.layer.cornerRadius = 16.0f * s;
         title.font = [UIFont systemFontOfSize:7.5f * s weight:UIFontWeightHeavy];
         title.frame = CGRectMake(10.0f * s, 4.0f * s, w - 20.0f * s, 10.0f * s);
         value.font = [UIFont monospacedSystemFontOfSize:8.5f * s weight:UIFontWeightMedium];
@@ -1727,7 +1735,22 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 - (void)onHeaderPan:(UIPanGestureRecognizer*)g {
     const CGPoint tr = [g translationInView:self];
-    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
+    if (g.state == UIGestureRecognizerStateBegan) {
+        [g setTranslation:CGPointZero inView:self];
+        [UIView animateWithDuration:0.22
+                              delay:0.0
+             usingSpringWithDamping:0.80
+              initialSpringVelocity:0.4
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+                             self.panel.transform = CGAffineTransformMakeScale(1.015f, 1.015f);
+                             self.sheen.opacity = 1.5f;
+                         }
+                         completion:nil];
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateChanged) {
         [g setTranslation:CGPointZero inView:self];
         // Free dragging: no clamping to the screen edges.
         CGPoint c = CGPointMake(self.panel.center.x + tr.x, self.panel.center.y + tr.y);
@@ -1735,27 +1758,45 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         self.customCenter = c;
         self.panel.center = c;
 
-        // Liquid glass reacts to the movement: the blobs lag behind the panel
-        // and the sheen catches the motion.
-        const CGFloat tx = MAX(-14.0f, MIN(14.0f, -tr.x * 2.2f));
-        const CGFloat ty = MAX(-14.0f, MIN(14.0f, -tr.y * 2.2f));
-        self.liquidBack.transform = CGAffineTransformMakeTranslation(tx, ty);
-        self.sheen.opacity = 1.6f;
-        if (g.state == UIGestureRecognizerStateBegan) {
-            [UIView animateWithDuration:0.16 animations:^{
-                self.panel.transform = CGAffineTransformMakeScale(1.012f, 1.012f);
-            }];
-        }
+        // Smooth liquid trail: the blobs follow the gesture velocity and ease
+        // behind the panel instead of jumping with every touch event.
+        const CGPoint v = [g velocityInView:self];
+        const CGFloat bx = MAX(-18.0f, MIN(18.0f, -v.x * 0.016f));
+        const CGFloat by = MAX(-18.0f, MIN(18.0f, -v.y * 0.016f));
+        [UIView animateWithDuration:0.12
+                              delay:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction |
+                                    UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+                             self.liquidBack.transform = CGAffineTransformMakeTranslation(bx, by);
+                         }
+                         completion:nil];
+        return;
     }
     if (g.state == UIGestureRecognizerStateEnded ||
         g.state == UIGestureRecognizerStateCancelled ||
         g.state == UIGestureRecognizerStateFailed) {
-        [UIView animateWithDuration:0.55
+        const CGPoint v = [g velocityInView:self];
+        const CGFloat vx = MAX(-2600.0f, MIN(2600.0f, v.x));
+        const CGFloat vy = MAX(-1600.0f, MIN(1600.0f, v.y));
+        // Gentle inertia: the panel glides on after release and settles with
+        // a soft spring.
+        CGPoint target = CGPointMake(self.panel.center.x + vx * 0.15f,
+                                     self.panel.center.y + vy * 0.15f);
+        const BOOL glide = (g.state == UIGestureRecognizerStateEnded);
+        if (glide) {
+            self.hasCustomCenter = YES;
+            self.customCenter = target;
+        }
+        [UIView animateWithDuration:glide ? 0.55 : 0.35
                               delay:0.0
-             usingSpringWithDamping:0.55
-              initialSpringVelocity:0.9
-                            options:UIViewAnimationOptionBeginFromCurrentState
+             usingSpringWithDamping:glide ? 0.86 : 0.78
+              initialSpringVelocity:0.15
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
                          animations:^{
+                             if (glide) self.panel.center = target;
                              self.liquidBack.transform = CGAffineTransformIdentity;
                              self.panel.transform = CGAffineTransformIdentity;
                              self.sheen.opacity = 1.0f;
@@ -1815,10 +1856,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     self.panel.hidden = NO;
     self.panel.alpha = 0.0f;
     self.panel.transform = CGAffineTransformMakeScale(0.92f, 0.92f);
-    [UIView animateWithDuration:0.42
+    [UIView animateWithDuration:0.55
                           delay:0.0
-         usingSpringWithDamping:0.78
-          initialSpringVelocity:0.55
+         usingSpringWithDamping:0.84
+          initialSpringVelocity:0.35
                         options:UIViewAnimationOptionBeginFromCurrentState |
                                 UIViewAnimationOptionAllowUserInteraction
                      animations:^{
@@ -1864,8 +1905,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     if (self.summaryLabel) {
         NSString* sum = [NSString stringWithUTF8String:game::resolvedSummary()];
         if (!sum) sum = @"";
-        if (sum.length > 200) sum = [[sum substringToIndex:200] stringByAppendingString:@"..."];
-        self.summaryLabel.text = [NSString stringWithFormat:@"%@ · dyld %s", sum, antiban::status()];
+        if (sum.length > 240) sum = [[sum substringToIndex:240] stringByAppendingString:@"..."];
+        self.summaryLabel.text = sum;
     }
 }
 
@@ -1873,10 +1914,15 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     if (self.antiBanLabel) {
         const char* st = antiban::status();
         const uint32_t imgs = _dyld_image_count();
-        const char* reason = strncmp(st, "hidden", 6) == 0
-            ? "dyld clean, LC hidden — Warden sees no extra dylib"
-            : "Warden sees the dclient dylib (ban risk)";
-        self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%s",
+        NSString* reason;
+        if (strncmp(st, "hidden", 6) == 0) {
+            reason = OBFNS("dyld clean — Warden sees no extra dylib");
+        } else if (strcmp(st, "scrub") == 0) {
+            reason = OBFNS("path & image name masked from Warden");
+        } else {
+            reason = OBFNS("Warden may see the dclient dylib");
+        }
+        self.antiBanLabel.text = [NSString stringWithFormat:@"dyld: %s · images: %u\n%@",
                                   st, imgs, reason];
     }
     // Battery

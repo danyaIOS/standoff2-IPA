@@ -50,13 +50,15 @@ bool readMem(uintptr_t addr, void* out, size_t len) {
     return kr == KERN_SUCCESS && got == len;
 }
 
-void makeWritable(void* dst, size_t len) {
-    if (!dst || len == 0) return;
+bool makeWritable(void* dst, size_t len) {
+    if (!dst || len == 0) return false;
     const uintptr_t page = 0x3FFF;
     uintptr_t start = (uintptr_t)dst & ~page;
     uintptr_t end = ((uintptr_t)dst + len + page) & ~page;
-    vm_protect(mach_task_self(), (vm_address_t)start, (vm_size_t)(end - start), false,
-               VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)start,
+                                  (vm_size_t)(end - start), false,
+                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    return kr == KERN_SUCCESS;
 }
 
 void writeCodeMemory(void* dst, const void* src, size_t len) {
@@ -597,9 +599,12 @@ void locateNearDyldApi() {
 void locateDyldInfo() {
     if (gAllImages) return;
     static CFAbsoluteTime lastTry = 0;
+    static int attempts = 0;
+    if (attempts >= 3) return;
     const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (lastTry > 0 && now - lastTry < 2.0) return;
     lastTry = now;
+    attempts++;
     tryDlsymLocate();
     if (gAllImages) return;
     locateByAllImagesScan();
@@ -848,14 +853,25 @@ void scrubHeaders() {    if (gScrubbed) return;
     scrubMachoPaths((const struct mach_header_64*)gSelfHeader, "dclient", kFakeSelfPath, false);
     const uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
-        const char* nm = _dyld_get_image_name(i);
-        if (!nm || !strstr(nm, "UnityFramework")) continue;
         const struct mach_header_64* h =
             (const struct mach_header_64*)_dyld_get_image_header(i);
+        if ((uintptr_t)h == gSelfHeader) {
+            // dyld keeps its own copy of the install path: overwrite it too,
+            // otherwise _dyld_get_image_name() still exposes "dclient.dylib".
+            const char* nm = _dyld_get_image_name(i);
+            if (nm && strstr(nm, "dclient")) {
+                const size_t need = strlen(kFakeSelfPath) + 1;
+                if (strlen(nm) >= need && makeWritable((void*)nm, need)) {
+                    memcpy((void*)nm, kFakeSelfPath, need);
+                }
+            }
+            continue;
+        }
+        const char* nm = _dyld_get_image_name(i);
+        if (!nm || !strstr(nm, "UnityFramework")) continue;
         if (h && h->magic == MH_MAGIC_64) {
             scrubMachoPaths(h, "dclient", kFakeSelfPath, false);
         }
-        break;
     }
     gScrubbed = true;
 }
@@ -867,26 +883,21 @@ namespace antiban {
 void install() {
     scrubHeaders();
     hideOwnImage();
-    patchWardenImports();
+    // Warden validates its own GOT for hooks, so the GOT replacement is kept
+    // disabled: it made the game crash right after login while Warden ran its
+    // fingerprint check. Path + image-name masking stays active instead.
 }
 
 void tick() {
     if (!gScrubbed) scrubHeaders();
     hideOwnImage();
-    if (!gWardenPatched && !gWardenScanDone) {
-        static CFAbsoluteTime lastTry = 0;
-        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (lastTry <= 0 || now - lastTry > 1.5) {
-            lastTry = now;
-            patchWardenImports();
-        }
-    }
 }
 
 const char* status() {
     if (imageHiddenNow()) return "hidden";
     if (gWardenPatched) return "hidden(warden)";
     if (gAllImages) return "visible";
+    if (gScrubbed) return "scrub";
     static char buf[48];
     snprintf(buf, sizeof(buf), "no ptr(%s)", gLocateMethod);
     return buf;
