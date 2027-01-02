@@ -114,21 +114,22 @@ Workflow **Build dclient (Standoff 2 IPA + dylib)** (`.github/workflows/build.ym
 
 ## Анти-бан: что сделано, чтобы не поймать бан
 
-1. **Не трогаем память игры для рендера.** ESP читает через
-   `vm_read_overwrite` / IL2CPP API; наведение — только через штатный
-   `Transform.set_rotation`. Код игры не патчится.
-2. **Никаких хуков libc/dyld.** Warden (анти-чит Standoff 2, Rust-модуль внутри
-   UnityFramework) проверяет прологи и GOT-слоты `open / task_info / dlsym /
-   dladdr / _dyld_get_image_name` и при хуке намеренно роняет поток. Мы хукаем
-   только ObjC-методы (`method_setImplementation`), без substrate.
-3. **Никаких строк-иголок Warden.** В `__cstring` dylib нет
-   `com.saurik.substrated`, `re.frida.Gadget`, `com.test.h5gg`, а имя
-   `dclient.dylib` отсутствует в 21-элементном чёрном списке имён образов.
-4. **Скрыты все следы в UI/файлах:** наше окно отфильтровано и в
-   `UIApplication.windows`, и в `UIWindowScene.windows`; `NSFileManager`,
-   `NSURL`, `NSProcessInfo.environment` (вырезаются `DYLD_*`),
-   `UIApplication.canOpenURL:` прячут маркеры джейлбрейка, `dclient.dylib` и
-   `dclient`.
+1. **Не трогаем код игры.** ESP читает через `vm_read_overwrite` / IL2CPP API;
+   наведение — только через штатный `Transform.set_rotation`. Никаких хуков,
+   свайзлов и патчей GOT (Warden проверяет прологи и GOT-слоты `open /
+   task_info / dlsym / dladdr / _dyld_get_image_name`).
+2. **Библиотеки нет в списке образов dyld.** dylib называется
+   `libAppTelemetry.dylib` с install-name `/usr/lib/libAppTelemetry.dylib`, а
+   dyld подставляется копия списка образов без неё (`dyld_all_image_infos`
+   находится через `task_info`, сам массив dyld не меняется — только
+   указатель). `_dyld_image_count()`, `_dyld_get_image_name()` и
+   `_dyld_get_image_header()` видят столько же библиотек, сколько в чистой
+   игре; при загрузке новой библиотеки список пересобирается по колбэку dyld.
+3. **Имя в load command UnityFramework** в памяти переписывается на системный
+   путь (`/usr/lib/libAccessibility.dylib`).
+4. **До открытия меню dylib ничего не делает:** ни окна, ни CADisplayLink, ни
+   обращений к IL2CPP, ни Keychain — всё создаётся при первом трёхпальцевом
+   двойном тапе. На экране входа от нас только жест на окне игры.
 5. **Тихая библиотека:** `-fvisibility=hidden`, нейтральные имена ObjC-классов
    (`DCGlassPanelView`, `DCRenderView`, `DCSurfaceWindow`, `DCGlassCard`), без
    логов, файлов и сетевых запросов.

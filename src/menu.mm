@@ -388,6 +388,7 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, assign) BOOL liquidStarted;
 @property (nonatomic, assign) BOOL hasCustomCenter;
 @property (nonatomic, assign) CGPoint customCenter;
+@property (nonatomic, assign) CGSize lastSize;
 @property (nonatomic, assign) BOOL locked;
 @property (nonatomic, assign) NSInteger segIndex;
 @property (nonatomic, strong) UIView* segControl;
@@ -403,6 +404,13 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 @property (nonatomic, strong) NSMutableArray<NSArray<NSString*>*>* boundChoiceOptions;
 - (instancetype)initWithFrame:(CGRect)frame locked:(BOOL)locked;
 @end
+
+static DCGlassPanelView* gMenuView = nil;
+static UIAlertController* gLockAlert = nil;
+// Where the player last put the panel, as a fraction of the screen, so it is
+// restored in the same corner after closing, a rotation or a new launch.
+static CGPoint gMenuCenterRel = {0.5f, 0.5f};
+static bool    gMenuCenterSet = false;
 
 @implementation DCGlassPanelView {
     CFAbsoluteTime _statusHoldUntil;
@@ -1463,6 +1471,11 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
     UIPanGestureRecognizer* pan =
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onHeaderPan:)];
     [handle addGestureRecognizer:pan];
+    // Double tap on the header puts the panel back in the middle of the screen.
+    UITapGestureRecognizer* dbl =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onHeaderDoubleTap:)];
+    dbl.numberOfTapsRequired = 2;
+    [handle addGestureRecognizer:dbl];
     [p addSubview:handle];
     self.dragHandle = handle;
 
@@ -2165,9 +2178,34 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    const CGSize sz = self.bounds.size;
+    // Rotation (login screen -> lobby) changes the bounds: keep a dragged panel
+    // where the player put it instead of leaving it outside the new screen.
+    if (self.hasCustomCenter && self.lastSize.width > 1.0f && self.lastSize.height > 1.0f &&
+        (fabs(sz.width - self.lastSize.width) > 1.0f || fabs(sz.height - self.lastSize.height) > 1.0f)) {
+        self.customCenter = CGPointMake(self.customCenter.x * (sz.width / self.lastSize.width),
+                                        self.customCenter.y * (sz.height / self.lastSize.height));
+    }
+    self.lastSize = sz;
     if (self.visible && !self.panel.hidden) {
         [self placePanel];
     }
+}
+
+- (void)onHeaderDoubleTap:(UITapGestureRecognizer*)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    self.hasCustomCenter = NO;
+    gMenuCenterSet = false;
+    [UIView animateWithDuration:0.35
+                          delay:0.0
+         usingSpringWithDamping:0.86
+          initialSpringVelocity:0.2
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                         [self placePanel];
+                     }
+                     completion:nil];
 }
 
 - (void)onHeaderPan:(UIPanGestureRecognizer*)g {
@@ -2355,6 +2393,8 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
         NSString* reason;
         if (strncmp(st, "hidden", 6) == 0) {
             reason = OBFNS("dyld clean — Warden sees no extra dylib");
+        } else if (strcmp(st, "off") == 0) {
+            reason = OBFNS("anti-ban switched off");
         } else if (strcmp(st, "clean") == 0) {
             reason = OBFNS("ZENIN-style stealth names, no runtime patches");
         } else if (strcmp(st, "scrub") == 0) {
@@ -2468,8 +2508,10 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 - (void)onNoRecoil:(UISwitch*)s   { gCfg.noRecoil = s.isOn; }
 - (void)onAntiBan:(UISwitch*)s    {
     gCfg.antiBan = s.isOn;
+    antiban::setEnabled(s.isOn);
     [[NSUserDefaults standardUserDefaults] setBool:s.isOn forKey:OBFNS("dc.antiBanEnabled")];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    [self refreshDevice];
 }
 
 - (void)onDistance:(UISlider*)s {
@@ -2550,11 +2592,6 @@ static UIVisualEffect* dcSystemGlassEffect(void) {
 }
 
 @end
-
-static DCGlassPanelView* gMenuView = nil;
-static UIAlertController* gLockAlert = nil;
-static CGPoint gMenuCenter = {0, 0};
-static bool    gMenuCenterSet = false;
 
 namespace menu {
 
@@ -2690,7 +2727,8 @@ void openFromTripleTap() {
             gMenuView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             if (gMenuCenterSet && !gMenuView.locked) {
                 gMenuView.hasCustomCenter = YES;
-                gMenuView.customCenter = gMenuCenter;
+                gMenuView.customCenter = CGPointMake(gMenuCenterRel.x * root.bounds.size.width,
+                                                     gMenuCenterRel.y * root.bounds.size.height);
             }
             [root addSubview:gMenuView];
         }
@@ -2711,8 +2749,14 @@ void reopenAfterUnlock() {
 void destroyIfClosed() {
     if (!gMenuView || gMenuView.visible) return;
     if (!gMenuView.locked && gMenuView.hasCustomCenter) {
-        gMenuCenter = gMenuView.customCenter;
-        gMenuCenterSet = true;
+        const CGSize sz = gMenuView.bounds.size;
+        if (sz.width > 1.0f && sz.height > 1.0f) {
+            // Remembered as a fraction of the screen, so the panel stays in the
+            // same corner after a rotation.
+            gMenuCenterRel = CGPointMake(gMenuView.customCenter.x / sz.width,
+                                         gMenuView.customCenter.y / sz.height);
+            gMenuCenterSet = true;
+        }
     }
     [gMenuView removeFromSuperview];
     gMenuView = nil;

@@ -418,42 +418,50 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)other {
 @end
 
 static DCTouchMonitor* gTouch = nil;
+static UITapGestureRecognizer* gTap = nil;
+static UILongPressGestureRecognizer* gPress = nil;
 static __weak UIWindow* gTouchWindow = nil;
+static bool gPressWanted = false;
 
+// Keeps the menu gesture on the game's own window. Only the three-finger double
+// tap exists until the overlay is created: the "finger on screen" monitor for
+// Fire Only mode is added after the menu has been opened once, so the login
+// screen is left with as little of ours as possible.
 static void dc_attachTouchMonitors(void) {
     UIWindow* gw = esp::gameWindow();
     if (!gw) return;
-    if (gTouch && gTouchWindow == gw) return;
-    if (!gTouch) gTouch = [[DCTouchMonitor alloc] init];
-    if (gTouchWindow && gTouchWindow != gw) {
-        NSMutableArray<UIGestureRecognizer*>* toRemove = [NSMutableArray array];
-        for (UIGestureRecognizer* r in gTouchWindow.gestureRecognizers) {
-            if (r.delegate == (id<UIGestureRecognizerDelegate>)gTouch) [toRemove addObject:r];
-        }
-        for (UIGestureRecognizer* r in toRemove) [gTouchWindow removeGestureRecognizer:r];
+    if (gTouchWindow == gw && gTap && (!gPressWanted || gPress)) return;
+    if (!gTouch) {
+        gTouch = [[DCTouchMonitor alloc] init];
+        gTouchWindow = nil;
     }
-
-    UITapGestureRecognizer* tap =
-        [[UITapGestureRecognizer alloc] initWithTarget:gTouch action:@selector(onThreeTap:)];
-    tap.numberOfTouchesRequired = 3;
-    tap.numberOfTapsRequired = 2;
-    tap.cancelsTouchesInView = NO;
-    tap.delaysTouchesBegan = NO;
-    tap.delaysTouchesEnded = NO;
-    tap.delegate = gTouch;
-    [gw addGestureRecognizer:tap];
-
-    UILongPressGestureRecognizer* press =
-        [[UILongPressGestureRecognizer alloc] initWithTarget:gTouch action:@selector(onPress:)];
-    press.minimumPressDuration = 0.0;
-    press.allowableMovement = 10000.0;
-    press.numberOfTouchesRequired = 1;
-    press.cancelsTouchesInView = NO;
-    press.delaysTouchesBegan = NO;
-    press.delaysTouchesEnded = NO;
-    press.delegate = gTouch;
-    [gw addGestureRecognizer:press];
-
+    if (gTouchWindow && gTouchWindow != gw) {
+        if (gTap) [gTouchWindow removeGestureRecognizer:gTap];
+        if (gPress) [gTouchWindow removeGestureRecognizer:gPress];
+        gPress = nil;
+    }
+    if (!gTap) {
+        gTap = [[UITapGestureRecognizer alloc] initWithTarget:gTouch action:@selector(onThreeTap:)];
+        gTap.numberOfTouchesRequired = 3;
+        gTap.numberOfTapsRequired = 2;
+        gTap.cancelsTouchesInView = NO;
+        gTap.delaysTouchesBegan = NO;
+        gTap.delaysTouchesEnded = NO;
+        gTap.delegate = gTouch;
+    }
+    if (gTap.view != gw) [gw addGestureRecognizer:gTap];
+    if (gPressWanted && !gPress) {
+        gPress = [[UILongPressGestureRecognizer alloc] initWithTarget:gTouch
+                                                              action:@selector(onPress:)];
+        gPress.minimumPressDuration = 0.0;
+        gPress.allowableMovement = 10000.0;
+        gPress.numberOfTouchesRequired = 1;
+        gPress.cancelsTouchesInView = NO;
+        gPress.delaysTouchesBegan = NO;
+        gPress.delaysTouchesEnded = NO;
+        gPress.delegate = gTouch;
+        [gw addGestureRecognizer:gPress];
+    }
     gTouchWindow = gw;
 }
 
@@ -480,8 +488,12 @@ static bool dc_wantsDraw(void) {
     if (dt > 0.1f) dt = 0.1f;
     gLast = now;
 
-    // Touch monitors, the dyld list recheck and the license expiry run from the
-    // low-frequency idle timer started in esp::install().
+    // The touch monitor and the dyld list recheck run from the low-frequency
+    // idle timer started in esp::install(); the license is checked here.
+    static unsigned frame = 0;
+    frame++;
+    if ((frame % 30u) == 0u) key::tick();
+
     game::tick();
     aim::tick(dt);
 
@@ -561,6 +573,7 @@ static void dc_createOverlay(void) {
     w.hidden = NO;
     gWindow = w;
 
+    gPressWanted = true;
     dc_attachTouchMonitors();
     dc_startDisplayLink();
 
@@ -572,12 +585,13 @@ namespace esp {
 namespace {
 
 // Low-frequency housekeeping: keeps the menu gesture attached to whatever
-// window the game shows, re-checks the license and dyld's image list. It never
-// calls into the game, so it is safe to run while the game starts up.
+// window the game shows and re-checks dyld's image list. It never calls into
+// the game, so it is safe to run while the game starts up.
 void dc_idleTick(void) {
-    dc_attachTouchMonitors();
+    static unsigned tick = 0;
+    tick++;
+    if ((tick % 2u) == 0u) dc_attachTouchMonitors();   // every 0.5 s
     antiban::tick();
-    key::tick();
 }
 
 } // namespace
@@ -596,9 +610,21 @@ void install() {
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                                        dispatch_get_main_queue(), ^{ dc_attachTouchMonitors(); });
                     }];
+        // The game hands its input from one window to another (login screen ->
+        // lobby, alerts, keyboard): follow the new key window so the menu
+        // gesture keeps working.
+        [nc addObserverForName:UIWindowDidBecomeKeyNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification* note) {
+                        UIWindow* w = [note.object isKindOfClass:[UIWindow class]] ? note.object : nil;
+                        if (!w || w == gWindow) return;
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{ dc_attachTouchMonitors(); });
+                    }];
         static NSTimer* idle = nil;
         if (!idle) {
-            idle = [NSTimer timerWithTimeInterval:0.5
+            idle = [NSTimer timerWithTimeInterval:0.25
                                           repeats:YES
                                             block:^(NSTimer* t) { dc_idleTick(); }];
             [[NSRunLoop mainRunLoop] addTimer:idle forMode:NSRunLoopCommonModes];
@@ -619,10 +645,21 @@ UIWindow* window() {
 }
 
 UIWindow* gameWindow() {
+    // The game's own window: the key window if it is not ours, otherwise the
+    // largest visible window that is not ours (alerts, the keyboard window and
+    // our overlay are skipped so the menu gesture lands on the game itself).
+    UIWindow* best = nil;
+    CGFloat bestArea = -1.0f;
     for (UIWindow* w in [UIApplication sharedApplication].windows) {
-        if (w != gWindow) return w;
+        if (!w || w == gWindow || w.hidden || w.alpha <= 0.01f) continue;
+        if (w.isKeyWindow) return w;
+        const CGFloat area = w.bounds.size.width * w.bounds.size.height;
+        if (area > bestArea) {
+            bestArea = area;
+            best = w;
+        }
     }
-    return nil;
+    return best;
 }
 
 } // namespace esp
